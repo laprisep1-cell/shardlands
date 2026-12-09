@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node test/smoke.mjs",
+    "test": "node test/smoke.mjs && node test/mechanics.mjs",
     "build:pages": "node scripts/build-pages.mjs"
   },
   "engines": {

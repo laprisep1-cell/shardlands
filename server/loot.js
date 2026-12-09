@@ -1,5 +1,5 @@
 // Diablo-style item generation: rarity, affixes, legendary powers.
-import { WEAPONS, weaponsFor, STARTER_WEAPON, GEAR, AFFIXES, RARE_WORDS_A, RARE_WORDS_B, LEGENDARIES, STACKS } from '../shared/content.js';
+import { WEAPONS, weaponsFor, STARTER_WEAPON, GEAR, AFFIXES, RARE_WORDS_A, RARE_WORDS_B, LEGENDARIES, STACKS, SETS, GEMS, SELL_MULT } from '../shared/content.js';
 
 let seq = 1;
 const rnd = Math.random;
@@ -33,12 +33,12 @@ export function makeItem(slot, ilvl, cls, rarity, wt) {
     const b = GEAR[slot][wt].base(ilvl);
     for (const k in b) base[k] = ['ms', 'as', 'crit'].includes(k) ? b[k] : Math.max(1, Math.round(b[k] * jitter()));
   }
-  const nAff = [0, 1 + (rnd() < 0.5 ? 1 : 0), 3 + (rnd() < 0.4 ? 1 : 0), 4][rarity];
+  const nAff = [0, 1 + (rnd() < 0.5 ? 1 : 0), 3 + (rnd() < 0.4 ? 1 : 0), 4, 3][rarity];
   const keys = shuffle(Object.keys(AFFIXES)).slice(0, nAff);
   const aff = {};
   for (const k of keys) {
     const a = AFFIXES[k];
-    let v = a.base(ilvl) * (rarity === 3 ? 0.8 + rnd() * 0.2 : 0.5 + rnd() * 0.5);
+    let v = a.base(ilvl) * (rarity >= 3 ? 0.8 + rnd() * 0.2 : 0.5 + rnd() * 0.5);
     if (a.cap) v = Math.min(v, a.cap);
     aff[k] = Math.max(1, Math.round(v));
   }
@@ -48,27 +48,70 @@ export function makeItem(slot, ilvl, cls, rarity, wt) {
   if (rarity === 2) name = `${pick(RARE_WORDS_A)} ${pick(RARE_WORDS_B)}`;
   if (rarity === 3) { const L = pick(LEGENDARIES[slot]); name = L.name; leg = L.key; legDesc = L.desc; }
 
-  return { id: seq++, slot, rarity, name, baseName, ilvl, tier, base, aff, leg, legDesc, cls: slot === 'weapon' ? cls : null, wt };
+  return { id: seq++, slot, rarity, name, baseName, ilvl, tier, base, aff, leg, legDesc, cls: slot === 'weapon' ? cls : null, wt, sockets: rollSockets(slot), gems: [] };
+}
+
+// Weapons, chest armor, helms and amulets can roll gem sockets
+function rollSockets(slot) {
+  if (!['weapon', 'armor', 'helm', 'amulet'].includes(slot)) return 0;
+  const x = rnd();
+  if (slot === 'armor' && x < 0.03) return 3;
+  return x < 0.08 ? 2 : x < 0.25 ? 1 : 0;
+}
+
+// Set items: fixed name and base per set piece, 3 random affixes, set bonuses when worn together
+export function makeSetItem(setKey, slot, ilvl, cls) {
+  const S = SETS[setKey];
+  const it = makeItem(slot, ilvl, cls, 4, S.pieces[slot]);
+  it.set = setKey; it.name = S.names[slot];
+  return it;
+}
+export function rollSetItem(ilvl, cls) {
+  const key = pick(Object.keys(SETS)), slot = pick(Object.keys(SETS[key].pieces));
+  return makeSetItem(key, slot, ilvl, cls);
+}
+export function rollGem(lvl) {
+  const t = lvl < 10 ? 1 : lvl < 20 ? (rnd() < 0.7 ? 1 : 2) : (rnd() < 0.55 ? 2 : rnd() < 0.5 ? 3 : 1);
+  return makeStack(pick(Object.keys(GEMS)) + t, 1);
 }
 
 export const starterWeapon = (cls) => makeItem('weapon', 1, cls, 0, STARTER_WEAPON[cls]);
 
 // Loot is rolled separately for every hero who hit the monster (personal loot, no loot fights).
-export function rollDrops(e, heroCls) {
+export function rollDrops(e, heroCls, mf = 0) {
   const out = [];
-  const ilvl = e.lvl;
+  const ilvl = e.lvl, luck = mf / 100;
+  const item = (boost, minRar = 0) => {
+    if (rnd() < (0.006 + (e.elite ? 0.02 : 0) + (e.def.boss ? 0.12 : 0)) * (1 + luck)) return rollSetItem(ilvl, heroCls);
+    return makeItem(rollSlot(), ilvl, heroCls, Math.max(minRar, rollRarity(boost + luck)));
+  };
   if (e.def.boss) {
-    const king = e.type === 'boss', n = king ? 3 : 2, legChance = king ? 0.3 : 0.15;
-    for (let i = 0; i < n; i++) out.push(makeItem(rollSlot(), ilvl, heroCls, rnd() < legChance ? 3 : 2));
+    const king = e.type === 'boss', n = king ? 3 : 2, legChance = (king ? 0.3 : 0.15) * (1 + luck);
+    for (let i = 0; i < n; i++) out.push(rnd() < legChance ? makeItem(rollSlot(), ilvl, heroCls, 3) : item(2, 2));
+    out.push(rollGem(ilvl), rollGem(ilvl));
+    return out;
+  }
+  if (e.def.tgob) { // treasure goblin: a pile of loot
+    for (let i = 0; i < 4; i++) out.push(item(2, 1));
+    out.push(rollGem(ilvl), rollGem(ilvl));
     return out;
   }
   const boost = e.elite ? 1.2 : 0;
-  const n = e.elite ? 1 + (rnd() < 0.5 ? 1 : 0) : rnd() < 0.16 ? 1 : 0;
-  for (let i = 0; i < n; i++) out.push(makeItem(rollSlot(), ilvl, heroCls, rollRarity(boost)));
+  const n = e.elite ? 1 + (rnd() < 0.5 ? 1 : 0) : rnd() < 0.16 * (1 + luck * 0.5) ? 1 : 0;
+  for (let i = 0; i < n; i++) out.push(item(boost));
+  if (rnd() < (e.elite ? 0.25 : 0.035)) out.push(rollGem(ilvl));
   return out;
 }
 
-export const sellPrice = (it) => Math.round((5 + it.ilvl * 2) * [1, 3, 8, 20][it.rarity]);
+// Reward caches (bounties, meteor events): better than a normal drop
+export function rollCache(ilvl, cls, n, boost) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(rnd() < 0.05 ? rollSetItem(ilvl, cls) : makeItem(rollSlot(), ilvl, cls, Math.max(1, rollRarity(boost))));
+  out.push(rollGem(ilvl));
+  return out;
+}
+
+export const sellPrice = (it) => Math.round((5 + it.ilvl * 2) * SELL_MULT[it.rarity]);
 
 export function makeStack(kind, n) {
   const S = STACKS[kind];

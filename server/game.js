@@ -1,10 +1,12 @@
 // Authoritative game simulation: one shared world, shared monsters, personal loot.
-import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE_LVL, LAIRS, biomeAt, solid, blocksShot, inCamp, solidForMonster, moveObj } from '../shared/world.js';
+import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, ZONE_LVL, LAIRS, SHRINES, WAYPOINTS, biomeAt, solid, blocksShot, inCamp, solidForMonster, moveObj } from '../shared/world.js';
 import {
-  TICK, MAX_LVL, POT_PRICE, SKILL2_LVL, need, CLASSES, primaryShots, MONSTERS, SPAWNS, PACKS, monsterScale,
+  TICK, MAX_LVL, POT_PRICE, SKILL2_LVL, SKILL3_LVL, need, CLASSES, primaryShots, MONSTERS, SPAWNS, PACKS, monsterScale,
   heroStats, armorReduce, EQ_SLOTS, slotsFor, isStack, STACKS, FORGE, SALVAGE, INV_W, INV_H, STASH_W, STASH_H,
+  ATTRS, pointsLeft, respecCost, ELITE_AFFIXES, SHRINE_TYPES, BUFF_TIME, RARITY_COL, SELL_MULT, combineCost, unsocketCost,
+  GAMBLE_SLOTS, gamblePrice,
 } from '../shared/content.js';
-import { rollDrops, starterWeapon, makeItem, makeStack, sellPrice } from './loot.js';
+import { rollDrops, starterWeapon, makeItem, makeStack, sellPrice, rollCache, rollSetItem, rollGem, rollRarity } from './loot.js';
 import { addItem, findItem, removeItem, blockers, inBounds, fits, findSpot, countKind, takeKind, sortContainer } from './inventory.js';
 
 const DT = 1 / TICK;
@@ -31,6 +33,10 @@ export class Game {
     this.ground = new Map(); // ground items
     this.parties = new Map();
     this.lairCd = {};        // boss type -> seconds until it can respawn
+    this.shrines = SHRINES.map((sh) => ({ ...sh, cd: 0 }));
+    this.event = null;       // the current Shard Meteor event
+    this.eventT = 90;        // seconds until the next one
+    this.lb = [];            // Hall of Heroes
     this.nid = 1;
     this.tickN = 0;
     this.spawnT = 0;
@@ -62,10 +68,15 @@ export class Game {
     }
     for (const o of this.players.values()) if (o.h.key === key) return this.err(ws, 'That hero is already in the world.');
     this.splitStacks(h);
+    h.attr ||= { might: 0, agi: 0, vit: 0, spirit: 0 };
+    h.wps ||= ['camp'];
+    h.bounties ||= [];
+    while (h.bounties.length < 3) h.bounties.push(this.genBounty(h));
     const p = {
       id: this.id(), ws, h, x: SPAWN.x + (rnd() - 0.5) * 2, y: SPAWN.y + 2, ang: 0, hp: 1, mp: 1, st: null,
       lastShot: 0, cd1: 0, cd2: 0, buff: 0, dead: false, deadT: 0, lastPosT: Date.now(), ev: [], invDirty: true,
       chatT: 0, fullT: 0, msgs: 0, msgWindow: Date.now(), party: null, invites: new Map(), tpCd: 0,
+      cd3: 0, spin: 0, spinT: 0, buffs: {}, nearWp: null,
     };
     this.refresh(p);
     p.hp = p.st.mhp; p.mp = p.st.mmp;
@@ -105,7 +116,7 @@ export class Game {
   near(x, y, r) { const out = []; for (const p of this.players.values()) if (Math.hypot(p.x - x, p.y - y) < r) out.push(p); return out; }
   evNear(x, y, r, e) { for (const p of this.near(x, y, r)) p.ev.push(e); }
   refresh(p) {
-    p.st = heroStats(p.h);
+    p.st = heroStats(p.h, p.buffs || {});
     p.hp = Math.min(p.hp, p.st.mhp); p.mp = Math.min(p.mp, p.st.mmp);
     p.invDirty = true;
   }
@@ -141,16 +152,21 @@ export class Game {
     const leg = p.st.weaponLeg === 'multishot' ? 1 : p.st.weaponLeg === 'pierce' ? 2 : 0;
     for (const o of this.near(p.x, p.y, BULLET_VIEW)) if (o !== p) o.ev.push(['pb', p.id, r2(p.x), r2(p.y), r2(ang), p.h.cls, leg, p.st.wt]);
   }
-  addPb(owner, x, y, a, bs, rng, mult, r, pierce, wave) {
-    this.pb.push({ owner, x, y, bx: x, by: y, a, vx: Math.cos(a) * bs, vy: Math.sin(a) * bs, t: 0, life: rng / bs, mult, r, pierce, wave, hit: null });
+  addPb(owner, x, y, a, bs, rng, mult, r, pierce, wave, explode = null) {
+    this.pb.push({ owner, x, y, bx: x, by: y, a, vx: Math.cos(a) * bs, vy: Math.sin(a) * bs, t: 0, life: rng / bs, mult, r, pierce, wave, hit: null, explode });
+  }
+  explode(owner, x, y, ex) {
+    for (const e of [...this.enemies.values()]) if (Math.hypot(e.x - x, e.y - y) < ex.r + e.def.r) this.hurtEnemy(e, owner, ex.mult);
+    this.evNear(x, y, VIEW, ['fx', 'boom', r2(x), r2(y), ex.r]);
   }
 
   m_skill(p, m, now) {
     if (p.dead) return;
-    const k = m.k === 2 ? 2 : 1, cls = CLASSES[p.h.cls], sk = k === 1 ? cls.s1 : cls.s2;
+    const k = m.k === 3 ? 3 : m.k === 2 ? 2 : 1, cls = CLASSES[p.h.cls], sk = cls['s' + k];
     if (k === 2 && p.h.lvl < SKILL2_LVL) return this.toast(p, `${sk.name} unlocks at level ${SKILL2_LVL}`, '#a89bc4');
+    if (k === 3 && p.h.lvl < SKILL3_LVL) return this.toast(p, `${sk.name} unlocks at level ${SKILL3_LVL}`, '#a89bc4');
     if (inCamp(p.x, p.y)) return this.toast(p, 'No fighting in camp', '#a89bc4');
-    const cdKey = k === 1 ? 'cd1' : 'cd2';
+    const cdKey = 'cd' + k;
     if (p[cdKey] > 0) return;
     const cost = Math.round(sk.cost * (p.st.legs.includes('focus') ? 0.6 : 1));
     if (p.mp < cost) return this.toast(p, 'Not enough mana', '#6f9dff');
@@ -175,6 +191,13 @@ export class Game {
     }
     if (id === 'knight' && k === 1) for (const e of this.enemies.values()) if (dist(e, p) < 3.2 + e.def.r) { e.stun = 2; this.hurtEnemy(e, p, 2.2); }
     if (id === 'knight' && k === 2) { p.hp = Math.min(p.st.mhp, p.hp + p.st.mhp * 0.25); p.buff = 5; }
+    if (k === 3 && (id === 'wizard')) {
+      const d = Math.min(9, Math.hypot((+m.tx || p.x) - p.x, (+m.ty || p.y) - p.y));
+      tx = p.x + Math.cos(ang) * d; ty = p.y + Math.sin(ang) * d;
+      this.aoe.push({ owner: p, x: tx, y: ty, r: 3, t: 0.8, mult: 6, fx: 'meteor' });
+    }
+    if (k === 3 && id === 'archer') this.addPb(p, p.x, p.y, ang, 14, 10, 2.5, 0.3, false, 0, { r: 2.6, mult: 4 });
+    if (k === 3 && id === 'knight') { p.spin = 3; p.spinT = 0; }
     this.evNear(p.x, p.y, BULLET_VIEW, ['sk', p.id, k, p.h.cls, r2(p.x), r2(p.y), r2(ang), r2(tx), r2(ty)]);
   }
 
@@ -185,7 +208,10 @@ export class Game {
     this.eb.delete(b.id);
     let d = b.dmg * (1 - armorReduce(p.st.def, p.h.lvl));
     if (p.buff > 0) d *= 0.5;
+    d *= 1 - (p.st.dr || 0);
     d = Math.max(1, Math.round(d));
+    const src = this.enemies.get(b.eid);
+    if (src && src.aff && src.aff.includes('vampiric')) src.hp = Math.min(src.mhp, src.hp + d * 3);
     p.hp -= d; p.hurtAt = Date.now();
     this.evNear(p.x, p.y, VIEW, ['dmgp', p.id, d]);
     if (p.hp <= 0) this.killPlayer(p, b.src);
@@ -415,7 +441,7 @@ export class Game {
   m_sell(p, m) {
     if (!this.nearNpc(p, 'merchant')) return this.toast(p, 'Walk to Pella the Merchant', '#a89bc4');
     const loc = this.locate(p, m.id); if (!loc || loc.where !== 'inv') return;
-    const it = loc.it, price = isStack(it) ? (it.slot === 'potion' ? 5 : [2, 6, 15, 40][it.rarity]) * it.n : sellPrice(it);
+    const it = loc.it, price = isStack(it) ? (it.slot === 'potion' ? 5 : it.slot === 'gem' ? 10 * (STACKS[it.kind].tier ** 2) : [2, 6, 15, 40][it.rarity]) * it.n : sellPrice(it);
     removeItem(loc.c, it); p.h.gold += price;
     this.toast(p, `Sold ${it.name} for ${price} gold`, '#ffd23f'); p.invDirty = true;
   }
@@ -438,12 +464,216 @@ export class Game {
     takeKind(p.h.inv, rec.mat, rec.n); p.h.gold -= gold;
     const rar = Math.max(1, it.rarity);
     const n = makeItem(it.slot, it.ilvl, it.cls ?? p.h.cls, rar, it.wt);
-    if (it.rarity === 3) { n.leg = it.leg; n.legDesc = it.legDesc; n.name = it.name; }
+    if (it.rarity >= 3) { n.leg = it.leg; n.legDesc = it.legDesc; n.name = it.name; }
     Object.assign(it, { rarity: rar, name: n.name, base: n.base, aff: n.aff, leg: n.leg, legDesc: n.legDesc });
     if (it.rarity !== 2 && it.rarity !== 3 && rar === 1) it.name = n.name;
     this.evNear(p.x, p.y, VIEW, ['fx', 'forge', r2(NPCS.smith.x), r2(NPCS.smith.y), 1]);
-    this.toast(p, `${rec.verb}d: ${it.name}`, ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'][rar]);
+    this.toast(p, `${rec.verb}d: ${it.name}`, RARITY_COL[rar]);
     this.refresh(p);
+  }
+
+  // ---------- attributes ----------
+  m_attr(p, m) {
+    const k = String(m.k), n = Math.max(1, Math.min(50, m.n | 0 || 1));
+    if (!ATTRS[k]) return;
+    const left = pointsLeft(p.h); if (left <= 0) return;
+    p.h.attr[k] += Math.min(n, left);
+    this.refresh(p);
+  }
+  m_respec(p) {
+    if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Borin the Smith can reset attributes', '#a89bc4');
+    const cost = respecCost(p.h.lvl);
+    if (p.h.gold < cost) return this.toast(p, `Needs ${cost} gold`, '#ff7a85');
+    p.h.gold -= cost; p.h.attr = { might: 0, agi: 0, vit: 0, spirit: 0 };
+    this.toast(p, 'Attributes reset', '#ffd23f'); this.refresh(p);
+  }
+
+  // ---------- gems ----------
+  // Drag a gem onto a socketed item in the backpack or on the doll
+  m_socket(p, m) {
+    const gl = this.locate(p, m.gem), il = this.locate(p, m.item);
+    if (!gl || !il || gl.where !== 'inv' || il.where === 'stash' || gl.it.slot !== 'gem') return;
+    const it = il.it; it.gems ||= [];
+    if (isStack(it)) return;
+    if (!it.sockets || it.gems.length >= it.sockets) return this.toast(p, 'No free socket on that item', '#ff7a85');
+    it.gems.push(gl.it.kind);
+    gl.it.n--; if (gl.it.n <= 0) removeItem(p.h.inv, gl.it);
+    this.toast(p, `Socketed ${STACKS[gl.it.kind].name} into ${it.name}`, '#ffd23f');
+    this.evNear(p.x, p.y, VIEW, ['fx', 'gem', r2(p.x), r2(p.y), 1]);
+    this.refresh(p);
+  }
+  m_unsocket(p, m) {
+    if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Walk to Borin the Smith', '#a89bc4');
+    const loc = this.locate(p, m.id); if (!loc || loc.where === 'stash' || !loc.it.gems || !loc.it.gems.length) return;
+    const cost = unsocketCost * loc.it.gems.length;
+    if (p.h.gold < cost) return this.toast(p, `Needs ${cost} gold`, '#ff7a85');
+    const back = loc.it.gems.map((k) => makeStack(k, 1));
+    const trial = { w: p.h.inv.w, h: p.h.inv.h, items: p.h.inv.items.map((o) => ({ ...o })) };
+    if (back.some((g) => addItem(trial, { ...g }) !== 0)) return this.toast(p, 'Backpack is full', '#ff7a85');
+    for (const g of back) addItem(p.h.inv, g);
+    p.h.gold -= cost; loc.it.gems = [];
+    this.toast(p, `Gems removed from ${loc.it.name}`, '#ffd23f'); this.refresh(p);
+  }
+  m_combine(p, m) {
+    if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Walk to Borin the Smith', '#a89bc4');
+    const kind = String(m.kind), S = STACKS[kind];
+    if (!S || S.slot !== 'gem' || S.tier >= 3) return;
+    const cost = combineCost(S.tier);
+    if (countKind(p.h.inv, kind) < 3) return this.toast(p, 'Needs 3 matching gems', '#ff7a85');
+    if (p.h.gold < cost) return this.toast(p, `Needs ${cost} gold`, '#ff7a85');
+    takeKind(p.h.inv, kind, 3); p.h.gold -= cost;
+    const up = makeStack(S.gem + (S.tier + 1), 1);
+    if (addItem(p.h.inv, up)) this.dropGround(p, up, p.x, p.y, p.h.key);
+    this.toast(p, `Created ${up.name}`, '#ffd23f');
+    this.evNear(p.x, p.y, VIEW, ['fx', 'forge', r2(NPCS.smith.x), r2(NPCS.smith.y), 1]);
+    p.invDirty = true;
+  }
+
+  // ---------- gambling: mystery items from Pella ----------
+  m_gamble(p, m) {
+    if (!this.nearNpc(p, 'merchant')) return this.toast(p, 'Walk to Pella the Merchant', '#a89bc4');
+    const slot = GAMBLE_SLOTS.includes(m.slot) ? m.slot : null; if (!slot) return;
+    const price = gamblePrice(slot, p.h.lvl);
+    if (p.h.gold < price) return this.toast(p, 'Not enough gold', '#ff7a85');
+    const it = rnd() < 0.02 ? rollSetItem(p.h.lvl, p.h.cls) : makeItem(slot, p.h.lvl, p.h.cls, rollRarity(1.5 + p.st.mf / 100));
+    if (addItem(p.h.inv, it) !== 0) return this.toast(p, 'Backpack is full', '#ff7a85');
+    p.h.gold -= price;
+    this.toast(p, `Mystery ${slot}: ${it.name}!`, RARITY_COL[it.rarity]);
+    if (it.rarity >= 3) this.evNear(p.x, p.y, VIEW, ['fx', 'jackpot', r2(p.x), r2(p.y), 1]);
+    p.invDirty = true;
+  }
+
+  // ---------- waypoints ----------
+  m_wp(p, m) {
+    const to = WAYPOINTS.find((w) => w.id === m.id);
+    if (!to || p.dead || !p.h.wps.includes(to.id)) return;
+    const at = WAYPOINTS.find((w) => Math.hypot(w.x - p.x, w.y - p.y) < 3) || (inCamp(p.x, p.y) ? WAYPOINTS[0] : null);
+    if (!at) return this.toast(p, 'Stand at a waypoint to travel', '#a89bc4');
+    this.evNear(p.x, p.y, VIEW, ['fx', 'blink', r2(p.x), r2(p.y), 1]);
+    p.x = to.x; p.y = to.y + 1.2; p.lastPosT = Date.now();
+    this.send(p, { t: 'pos', x: p.x, y: p.y });
+    this.evNear(p.x, p.y, VIEW, ['fx', 'waypoint', r2(p.x), r2(p.y), 1]);
+  }
+
+  // ---------- bounties ----------
+  genBounty(h) {
+    const zone = h.lvl < 4 ? 1 : h.lvl < 9 ? 2 : h.lvl < 16 ? 3 : 4;
+    const x = rnd(), id = this.id();
+    const reward = { gold: 40 + h.lvl * 25, xp: Math.round(need(h.lvl) * 0.25) };
+    const lair = LAIRS.filter((l) => l.lvl <= h.lvl + 4).pop();
+    if (x < 0.12 && lair) return { id, kind: 'boss', target: lair.boss, n: 1, have: 0, reward: { gold: reward.gold * 3, xp: reward.xp * 2 }, text: `Slay ${MONSTERS[lair.boss].name}` };
+    if (x < 0.25) return { id, kind: 'event', n: 1, have: 0, reward: { gold: reward.gold * 2, xp: reward.xp * 2 }, text: 'Clear a Shard Meteor event' };
+    if (x < 0.42) return { id, kind: 'elite', n: 2, have: 0, reward: { gold: reward.gold * 2, xp: reward.xp }, text: 'Slay 2 champion monsters' };
+    const type = pick(SPAWNS[zone].filter((t) => t !== 'tgoblin')), n = 8 + ((rnd() * 9) | 0);
+    return { id, kind: 'kill', target: type, n, have: 0, reward, text: `Slay ${n} ${MONSTERS[type].name}${n > 1 ? 's' : ''} (${ZONE[zone]})` };
+  }
+  bountyProgress(p, kind, target) {
+    let changed = false;
+    for (const b of p.h.bounties) {
+      if (b.kind !== kind || (b.target && b.target !== target) || b.have >= b.n) continue;
+      b.have++; changed = true;
+      if (b.have >= b.n) this.completeBounty(p, b);
+    }
+    if (changed) p.invDirty = true;
+  }
+  completeBounty(p, b) {
+    p.h.gold += Math.round(b.reward.gold);
+    this.gainXp(p, b.reward.xp);
+    for (const it of rollCache(p.h.lvl, p.h.cls, 2, 1.5)) this.dropGround(p, it, p.x + (rnd() - 0.5) * 2, p.y + (rnd() - 0.5) * 2, p.h.key);
+    this.toast(p, `Bounty complete: ${b.text}! +${b.reward.gold} gold`, '#ffd23f');
+    p.ev.push(['bounty']);
+    p.h.bounties = p.h.bounties.filter((x) => x !== b);
+    p.h.bounties.push(this.genBounty(p.h));
+  }
+  m_reroll(p, m) {
+    const i = p.h.bounties.findIndex((b) => b.id === (m.id | 0)); if (i < 0) return;
+    if (p.h.gold < 50) return this.toast(p, 'Rerolling costs 50 gold', '#ff7a85');
+    p.h.gold -= 50; p.h.bounties[i] = this.genBounty(p.h); p.invDirty = true;
+  }
+
+  // ---------- Shard Meteor events ----------
+  manageEvent() {
+    const ev = this.event, plist = [...this.players.values()].filter((p) => !p.dead);
+    if (!ev) {
+      if (--this.eventT > 0) return;
+      const anchor = plist.filter((p) => !inCamp(p.x, p.y) && biomeAt(p.x, p.y) !== 8)[0];
+      if (!anchor) { this.eventT = 20; return; }
+      for (let tries = 0; tries < 30; tries++) {
+        const a = rnd() * PI2, r = 14 + rnd() * 14, x = anchor.x + Math.cos(a) * r, y = anchor.y + Math.sin(a) * r, b = biomeAt(x, y);
+        if (solidForMonster(x, y) || !SPAWNS[b] || Math.hypot(x - SPAWN.x, y - SPAWN.y) < 18) continue;
+        const [lo, hi] = ZONE_LVL[b];
+        this.event = { x, y, b, lvl: Math.round(lo + (hi - lo) * zoneDepth(x, y, b)), state: 'waiting', wave: 0, waves: 3, mobs: new Set(), t: 180, idle: 0, hits: new Set(), pause: 0 };
+        this.broadcastMsg(`A Shard Meteor crashed in the ${ZONE[b]}! Defend it for rewards.`, '#7fe0ff');
+        for (const p of this.players.values()) p.ev.push(['meteor', r2(x), r2(y)]);
+        return;
+      }
+      this.eventT = 20; return;
+    }
+    const near = plist.filter((p) => Math.hypot(p.x - ev.x, p.y - ev.y) < 30);
+    if (ev.state === 'waiting') {
+      if (--ev.t <= 0) { this.event = null; this.eventT = 120; this.broadcastMsg('The Shard Meteor faded away.', '#a89bc4'); return; }
+      if (plist.some((p) => Math.hypot(p.x - ev.x, p.y - ev.y) < 7)) { ev.state = 'active'; this.eventWave(); }
+      return;
+    }
+    if (ev.state === 'active') {
+      ev.idle = near.length ? 0 : ev.idle + 1;
+      if (ev.idle > 30) { for (const id of ev.mobs) this.enemies.delete(id); this.event = null; this.eventT = 180; this.broadcastMsg('The Shard Meteor event failed.', '#ff7a85'); return; }
+      for (const id of [...ev.mobs]) if (!this.enemies.has(id)) ev.mobs.delete(id);
+      if (ev.mobs.size === 0) {
+        if (ev.pause > 0) { ev.pause--; return; }
+        if (ev.wave < ev.waves) { ev.pause = 2; this.eventWave(); } else this.finishEvent();
+      }
+    }
+  }
+  eventWave() {
+    const ev = this.event; ev.wave++;
+    const types = SPAWNS[ev.b], n = 5 + ev.wave * 2;
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * PI2, r = 3 + rnd() * 4, x = ev.x + Math.cos(a) * r, y = ev.y + Math.sin(a) * r;
+      if (solidForMonster(x, y)) continue;
+      const e = this.spawnEnemy(pick(types), x, y, ev.lvl, ev.wave === ev.waves && i < 3, 1, { x: ev.x, y: ev.y });
+      e.event = true; ev.mobs.add(e.id);
+    }
+    this.evNear(ev.x, ev.y, 40, ['fx', 'summon', r2(ev.x), r2(ev.y), 1]);
+    for (const p of this.near(ev.x, ev.y, 40)) this.toast(p, `Meteor wave ${ev.wave} of ${ev.waves}!`, '#7fe0ff');
+    ev.pause = 0;
+  }
+  finishEvent() {
+    const ev = this.event;
+    const winners = new Set([...ev.hits]);
+    for (const p of this.near(ev.x, ev.y, 30)) winners.add(p.id);
+    for (const pid of winners) {
+      const p = this.players.get(pid); if (!p) continue;
+      p.h.gold += 100 + ev.lvl * 20; this.gainXp(p, Math.round(need(Math.max(1, ev.lvl)) * 0.35));
+      for (const it of rollCache(ev.lvl, p.h.cls, 3, 2)) this.dropGround(p, it, ev.x + (rnd() - 0.5) * 3, ev.y + (rnd() - 0.5) * 3, p.h.key);
+      this.toast(p, 'Shard Meteor cleansed! A cache of loot spills out.', '#ffd23f');
+      p.ev.push(['bounty']);
+      this.bountyProgress(p, 'event');
+    }
+    this.evNear(ev.x, ev.y, 40, ['fx', 'jackpot', r2(ev.x), r2(ev.y), 1]);
+    this.event = null; this.eventT = 240;
+  }
+
+  // ---------- shrines & buffs ----------
+  touchShrines() {
+    for (const sh of this.shrines) {
+      if (sh.cd > 0) { sh.cd -= DT; continue; }
+      const p = [...this.players.values()].find((o) => !o.dead && Math.hypot(o.x - sh.x, o.y - sh.y) < 1.3);
+      if (!p) continue;
+      sh.cd = 120;
+      const T = SHRINE_TYPES[sh.type];
+      const who = new Set([p]);
+      if (p.party) for (const id of p.party.members) { const o = this.players.get(id); if (o && dist(o, p) < 20) who.add(o); }
+      for (const o of who) { o.buffs[sh.type] = BUFF_TIME; this.refresh(o); this.toast(o, `${T.name}: ${T.desc} for ${BUFF_TIME}s`, T.col); o.ev.push(['shrine', sh.type]); }
+      this.evNear(sh.x, sh.y, VIEW, ['fx', 'shrine', r2(sh.x), r2(sh.y), 1]);
+    }
+  }
+
+  // ---------- leaderboard ----------
+  updateLeaderboard() {
+    const all = Object.values(this.store.data || {});
+    for (const p of this.players.values()) { const i = all.findIndex((h) => h.key === p.h.key); if (i >= 0) all[i] = p.h; }
+    this.lb = all.filter((h) => h && h.name).sort((a, b) => b.lvl - a.lvl || b.xp - a.xp || (b.kills || 0) - (a.kills || 0)).slice(0, 10).map((h) => [h.name, h.lvl, h.cls, h.kills || 0]);
   }
 
   // ---------- ground loot ----------
@@ -461,7 +691,7 @@ export class Game {
       return;
     }
     if (left) { it.n = left; } else this.ground.delete(g.id);
-    if (!isStack(it) || !left) this.toast(p, isStack(it) ? `+ ${it.name}` : `Picked up ${it.name}`, ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'][it.rarity || 0]);
+    if (!isStack(it) || !left) this.toast(p, isStack(it) ? `+ ${it.name}` : `Picked up ${it.name}`, RARITY_COL[it.rarity || 0]);
     p.invDirty = true;
   }
 
@@ -475,8 +705,10 @@ export class Game {
   }
   hurtEnemy(e, p, mult) {
     if (e.dead) return;
-    const { d, crit } = this.roll(p, mult);
+    let { d, crit } = this.roll(p, mult);
+    if (e.aff && e.aff.includes('armored')) d = Math.max(1, Math.round(d * 0.6));
     e.hp -= d;
+    if (e.event && this.event) this.event.hits.add(p.id);
     e.hitBy.add(p.id);
     if (p.st.loh) p.hp = Math.min(p.st.mhp, p.hp + p.st.loh);
     if (p.st.legs.includes('vamp')) p.hp = Math.min(p.st.mhp, p.hp + d * 0.03);
@@ -487,6 +719,8 @@ export class Game {
     e.dead = true;
     this.enemies.delete(e.id);
     this.evNear(e.x, e.y, VIEW, ['die', e.id]);
+    if (e.aff && e.aff.includes('explosive')) this.eRing(e, 16, 5, '#ff7a1a', rnd());
+    if (e.def.tgob) this.broadcastMsg('A Treasure Goblin was slain! Riches spill everywhere.', '#ffd23f');
     const rewarded = new Set(e.hitBy);
     for (const pid of e.hitBy) { const p = this.players.get(pid); if (p && p.party) for (const id of p.party.members) rewarded.add(id); }
     for (const pid of rewarded) {
@@ -494,14 +728,17 @@ export class Game {
       if (!p || p.dead || dist(p, e) > 40) continue;
       p.h.kills++;
       this.gainXp(p, Math.round(e.xp * (1 + p.st.xp / 100)));
-      const gold = Math.round(e.def.gold * (1 + e.lvl * 0.3) * (0.6 + rnd() * 0.8) * (e.elite ? 3 : 1) * (p.st.legs.includes('greed') ? 2 : 1));
+      const gold = Math.round(e.def.gold * (1 + e.lvl * 0.3) * (0.6 + rnd() * 0.8) * (e.elite ? 3 : 1) * (p.st.legs.includes('greed') ? 2 : 1) * (1 + p.st.gf / 100));
       p.h.gold += gold;
       p.ev.push(['gold', r2(e.x), r2(e.y), gold]);
-      const drops = rollDrops(e, p.h.cls);
+      const drops = rollDrops(e, p.h.cls, p.st.mf);
       if (rnd() < 0.1 || e.def.boss) drops.push(makeStack('hp', e.def.boss ? 3 : 1));
       if (rnd() < 0.05) drops.push(makeStack('mp', 1));
       for (const it of drops) this.dropGround(p, it, e.x + (rnd() - 0.5) * 1.6, e.y + (rnd() - 0.5) * 1.6, p.h.key);
       p.invDirty = true;
+      this.bountyProgress(p, 'kill', e.type);
+      if (e.elite) this.bountyProgress(p, 'elite');
+      if (e.def.boss) this.bountyProgress(p, 'boss', e.type);
     }
     if (e.def.boss) { this.lairCd[e.type] = e.type === 'boss' ? 90 : 120; this.broadcastMsg(`${e.def.name} has fallen!`, '#ffd23f'); }
   }
@@ -514,7 +751,8 @@ export class Game {
     if (up) {
       this.refresh(p); p.hp = p.st.mhp; p.mp = p.st.mmp;
       this.evNear(p.x, p.y, VIEW, ['lv', p.id]);
-      this.toast(p, `Level ${p.h.lvl}!${p.h.lvl === SKILL2_LVL ? ` ${CLASSES[p.h.cls].s2.name} unlocked (Q)` : ''}`, '#ffd23f');
+      const k = CLASSES[p.h.cls];
+      this.toast(p, `Level ${p.h.lvl}! +3 attribute points (C)${p.h.lvl === SKILL2_LVL ? ` · ${k.s2.name} unlocked (Q)` : ''}${p.h.lvl === SKILL3_LVL ? ` · ${k.s3.name} unlocked (R)` : ''}`, '#ffd23f');
     }
   }
   killPlayer(p, src) {
@@ -529,14 +767,29 @@ export class Game {
     const def = MONSTERS[type], sc = monsterScale(type, lvl, elite);
     sc.hp = Math.round(sc.hp * hpMul);
     const e = { id: this.id(), type, def, x, y, lvl, elite, lair, hp: sc.hp, mhp: sc.hp, dmg: sc.dmg, xp: sc.xp, t: rnd() * 1.5, wt: 0, dir: rnd() * PI2, ph: rnd() * PI2, stun: 0, t1: 1, t2: 2, hitBy: new Set() };
+    if (elite) {
+      e.aff = Object.keys(ELITE_AFFIXES).sort(() => rnd() - 0.5).slice(0, rnd() < 0.4 ? 2 : 1);
+      e.affName = e.aff.map((a) => ELITE_AFFIXES[a]).join(' ');
+    }
+    if (def.tgob) e.life = 30;
     this.enemies.set(e.id, e);
     return e;
+  }
+  // Champion packs share their modifiers so the whole pack reads as one threat
+  spawnPack(type, x, y, lvl, elite, n) {
+    let aff = null;
+    for (let k = 0; k < n; k++) {
+      const sx = x + (rnd() - 0.5) * 2, sy = y + (rnd() - 0.5) * 2;
+      if (solidForMonster(sx, sy)) continue;
+      const e = this.spawnEnemy(type, sx, sy, lvl, elite);
+      if (elite) { if (aff) { e.aff = aff.aff; e.affName = aff.affName; } else aff = e; }
+    }
   }
   manageSpawns() {
     const plist = [...this.players.values()].filter((p) => !p.dead);
     for (const e of this.enemies.values()) {
       const anchor = e.lair || e;
-      if (!plist.some((p) => dist(p, anchor) < (e.lair ? 50 : 40))) this.enemies.delete(e.id);
+      if (!plist.some((p) => dist(p, anchor) < (e.lair ? 50 : 40)) && !e.event) this.enemies.delete(e.id);
     }
     for (const k in this.lairCd) if (this.lairCd[k] > 0) this.lairCd[k] -= 1;
     // Bosses wake when a hero comes near their lair; more heroes nearby means more boss HP
@@ -561,16 +814,20 @@ export class Game {
         const lvl = Math.max(lo, Math.min(hi, Math.round(lo + (hi - lo) * depth + (rnd() - 0.5))));
         const elite = rnd() < 0.05;
         const pk = PACKS[type], n = elite ? 3 : pk ? pk[0] + ((rnd() * (pk[1] - pk[0] + 1)) | 0) : 1;
-        for (let k = 0; k < n; k++) {
-          const sx = x + (rnd() - 0.5) * 2, sy = y + (rnd() - 0.5) * 2;
-          if (!solidForMonster(sx, sy)) this.spawnEnemy(type, sx, sy, lvl, elite);
+        this.spawnPack(type, x, y, lvl, elite, n);
+        // Rarely, a Treasure Goblin scurries out nearby
+        if (rnd() < 0.012 && ![...this.enemies.values()].some((e) => e.def.tgob)) {
+          this.spawnEnemy('tgoblin', x, y, lvl, false);
+          this.broadcastMsg('A Treasure Goblin appeared! Catch it before it escapes.', '#ffd23f');
+          for (const o of this.near(x, y, 40)) o.ev.push(['goblin']);
         }
         break;
       }
     }
   }
   eShot(e, a, bs, col, dmgMul = 1, size = 4, slow = 0) {
-    const b = { id: this.id(), x: e.x, y: e.y, vx: Math.cos(a) * bs, vy: Math.sin(a) * bs, t: 0, life: 9 / bs, dmg: Math.round(e.dmg * dmgMul), src: (e.elite ? 'Champion ' : '') + e.def.name };
+    if (e.aff && e.aff.includes('frozen')) slow = 1;
+    const b = { id: this.id(), eid: e.id, x: e.x, y: e.y, vx: Math.cos(a) * bs, vy: Math.sin(a) * bs, t: 0, life: 9 / bs, dmg: Math.round(e.dmg * dmgMul), src: (e.elite ? 'Champion ' : '') + e.def.name };
     this.eb.set(b.id, b);
     this.evNear(e.x, e.y, BULLET_VIEW, ['eb', b.id, r2(e.x), r2(e.y), r2(a), bs, col, size, slow]);
   }
@@ -588,6 +845,7 @@ export class Game {
     if (e.stun > 0) { e.stun -= DT; return; }
     const P = this.target(e, d.boss ? 22 : 12);
     if (d.boss) return this.bossAI(e, P);
+    if (d.tgob) return this.goblinAI(e);
     let mx = 0, my = 0, dx = 0, dy = 0, dd = 99, ap = 0;
     if (P) { dx = P.x - e.x; dy = P.y - e.y; dd = Math.hypot(dx, dy) || 0.01; ap = Math.atan2(dy, dx); }
     if (!P || d.ai === 'wander') {
@@ -601,15 +859,37 @@ export class Game {
       if (e.wt <= 0) { e.wt = 3 + rnd() * 2; const a = rnd() * PI2, nx = P.x + Math.cos(a) * 4, ny = P.y + Math.sin(a) * 4; if (!solidForMonster(nx, ny)) { this.evNear(e.x, e.y, VIEW, ['fx', 'blink', r2(e.x), r2(e.y), 1]); e.x = nx; e.y = ny; } }
       mx = Math.cos(ap + 1.57); my = Math.sin(ap + 1.57);
     }
+    else if (d.ai === 'charge') {
+      // walk in, then periodically charge in a straight line at triple speed
+      e.wt -= DT;
+      if (e.charge > 0) { e.charge -= DT; mx = Math.cos(e.dir) * 3; my = Math.sin(e.dir) * 3; }
+      else { if (dd > 3) { mx = dx / dd; my = dy / dd; } if (e.wt <= 0) { e.wt = 3 + rnd() * 2; e.charge = 0.7; e.dir = ap; } }
+    }
     else if (d.ai === 'kite') { const s = dd < 5.5 ? -1 : dd > 7 ? 1 : 0; mx = (dx / dd) * s + Math.cos(ap + 1.57) * 0.4; my = (dy / dd) * s + Math.sin(ap + 1.57) * 0.4; }
-    const l = Math.max(1, Math.hypot(mx, my)), sp = d.spd * (e.elite ? 1.15 : 1);
+    const l = Math.max(1, Math.hypot(mx, my)) / (e.charge > 0 ? 3 : 1), sp = d.spd * (e.elite ? 1.15 : 1) * (e.aff && e.aff.includes('fast') ? 1.4 : 1);
     if (moveObj(e, (mx / l) * sp * DT, (my / l) * sp * DT, d.r * 0.8, solidForMonster)) e.dir = rnd() * PI2;
     if (!P || dd > 9.5) return;
     e.t -= DT; if (e.t > 0) return;
     const s = d.sh; e.t = s.t * (0.85 + rnd() * 0.3) * (e.elite ? 0.8 : 1);
-    if (s.k === 'aim') for (let i = 0; i < s.n; i++) this.eShot(e, ap + (i - (s.n - 1) / 2) * s.sp, s.bs * (1 + (s.n > 3 ? i * 0.04 : 0)), s.col, 1, s.slow ? 5 : 4, s.slow ? 1 : 0);
+    const extra = e.aff && e.aff.includes('multishot') ? 2 : 0, n = s.n + extra, spread = s.sp || 0.22;
+    if (s.k === 'aim') for (let i = 0; i < n; i++) this.eShot(e, ap + (i - (n - 1) / 2) * spread, s.bs * (1 + (n > 3 ? i * 0.03 : 0)), s.col, 1, s.slow ? 5 : 4, s.slow ? 1 : 0);
     else if (s.k === 'ring') this.eRing(e, s.n, s.bs, s.col, (e.ph += 0.3));
     else { e.ph += 0.42; for (let i = 0; i < s.n; i++) this.eShot(e, e.ph + (i * PI2) / s.n, s.bs, s.col); }
+  }
+  // Treasure goblins flee from the nearest hero and escape after 30s
+  goblinAI(e) {
+    e.life -= DT;
+    if (e.life <= 0) {
+      this.enemies.delete(e.id);
+      this.evNear(e.x, e.y, VIEW, ['fx', 'blink', r2(e.x), r2(e.y), 1]);
+      for (const p of this.near(e.x, e.y, 40)) this.toast(p, 'The Treasure Goblin escaped through a portal!', '#a89bc4');
+      return;
+    }
+    let near = null, bd = 14;
+    for (const p of this.players.values()) { const d = dist(p, e); if (!p.dead && d < bd) { bd = d; near = p; } }
+    e.wt -= DT; if (e.wt <= 0) { e.wt = 0.6 + rnd(); e.dir = near ? Math.atan2(e.y - near.y, e.x - near.x) + (rnd() - 0.5) * 1.2 : rnd() * PI2; }
+    const sp = near ? e.def.spd : e.def.spd * 0.4;
+    if (moveObj(e, Math.cos(e.dir) * sp * DT, Math.sin(e.dir) * sp * DT, 0.3, solidForMonster)) e.dir += 1.5 + rnd();
   }
   // Each boss has its own phases. f = remaining HP fraction.
   bossAI(e, P) {
@@ -674,7 +954,9 @@ export class Game {
   // ---------- tick ----------
   tick() {
     this.tickN++;
-    if (++this.spawnT >= TICK) { this.spawnT = 0; this.manageSpawns(); }
+    if (++this.spawnT >= TICK) { this.spawnT = 0; this.manageSpawns(); this.manageEvent(); }
+    if (this.tickN % (TICK * 10) === 1) this.updateLeaderboard();
+    this.touchShrines();
 
     for (const p of this.players.values()) {
       if (p.dead) {
@@ -687,7 +969,21 @@ export class Game {
       const calm = Date.now() - (p.hurtAt || 0) > 4000; // out of combat for 4s: regenerate 4% per second
       p.hp = Math.min(p.st.mhp, p.hp + (2 + p.h.lvl * 0.3 + (calm ? p.st.mhp * 0.04 : 0) + (p.st.legs.includes('regen') ? p.st.mhp * 0.02 : 0) + (camp ? p.st.mhp * 0.25 : 0)) * DT);
       p.mp = Math.min(p.st.mmp, p.mp + (p.st.mpr + p.h.lvl * 0.1 + (camp ? 20 : 0)) * DT);
-      p.cd1 = Math.max(0, p.cd1 - DT); p.cd2 = Math.max(0, p.cd2 - DT); p.buff = Math.max(0, p.buff - DT); p.tpCd = Math.max(0, p.tpCd - DT);
+      p.cd1 = Math.max(0, p.cd1 - DT); p.cd2 = Math.max(0, p.cd2 - DT); p.cd3 = Math.max(0, p.cd3 - DT); p.buff = Math.max(0, p.buff - DT); p.tpCd = Math.max(0, p.tpCd - DT);
+      // shrine buffs tick down
+      let buffChanged = false;
+      for (const k in p.buffs) { p.buffs[k] -= DT; if (p.buffs[k] <= 0) { delete p.buffs[k]; buffChanged = true; } }
+      if (buffChanged) this.refresh(p);
+      // whirlwind pulses
+      if (p.spin > 0) {
+        p.spin -= DT; p.spinT -= DT;
+        if (p.spinT <= 0) { p.spinT = 0.25; for (const e of [...this.enemies.values()]) if (dist(e, p) < 2.6 + e.def.r) this.hurtEnemy(e, p, 0.8); this.evNear(p.x, p.y, VIEW, ['fx', 'spin', r2(p.x), r2(p.y), 1]); }
+      }
+      // discover waypoints by walking past them
+      for (const w of WAYPOINTS) if (!p.h.wps.includes(w.id) && Math.hypot(w.x - p.x, w.y - p.y) < 3) {
+        p.h.wps.push(w.id); p.invDirty = true;
+        this.toast(p, `Waypoint discovered: ${w.name}`, '#7fe0ff'); p.ev.push(['wpfound']);
+      }
     }
 
     for (const e of this.enemies.values()) this.updEnemy(e);
@@ -702,12 +998,12 @@ export class Game {
       for (let sub = 0; sub < 2 && !dead; sub++) {
         b.t += DT / 2; b.bx += (b.vx * DT) / 2; b.by += (b.vy * DT) / 2;
         if (b.wave) { const o = Math.sin(b.t * 22) * 0.28 * b.wave; b.x = b.bx - Math.sin(b.a) * o; b.y = b.by + Math.cos(b.a) * o; } else { b.x = b.bx; b.y = b.by; }
-        if (b.t > b.life || blocksShot(b.x, b.y) || !this.players.has(b.owner.id)) { dead = true; break; }
+        if (b.t > b.life || blocksShot(b.x, b.y) || !this.players.has(b.owner.id)) { dead = true; if (b.explode && this.players.has(b.owner.id)) this.explode(b.owner, b.x, b.y, b.explode); break; }
         for (const e of this.enemies.values()) {
           if (Math.hypot(b.x - e.x, b.y - e.y) > e.def.r + b.r) continue;
           if (b.hit && b.hit.has(e.id)) continue;
           this.hurtEnemy(e, b.owner, b.mult);
-          if (b.pierce) (b.hit || (b.hit = new Set())).add(e.id); else { dead = true; break; }
+          if (b.pierce) (b.hit || (b.hit = new Set())).add(e.id); else { dead = true; if (b.explode) this.explode(b.owner, b.x, b.y, b.explode); break; }
         }
       }
       if (dead) this.pb.splice(i, 1);
@@ -719,6 +1015,7 @@ export class Game {
       this.aoe.splice(i, 1);
       if (!this.players.has(a.owner.id)) continue;
       for (const e of [...this.enemies.values()]) if (Math.hypot(e.x - a.x, e.y - a.y) < a.r + e.def.r) this.hurtEnemy(e, a.owner, a.mult);
+      if (a.fx) this.evNear(a.x, a.y, VIEW, ['fx', 'boom', r2(a.x), r2(a.y), a.r]);
     }
 
     for (const [id, g] of this.ground) {
@@ -741,9 +1038,9 @@ export class Game {
       }
       const en = [];
       for (const e of this.enemies.values()) if (Math.abs(e.x - p.x) < VIEW && Math.abs(e.y - p.y) < VIEW) {
-        en.push([e.id, e.type, r2(e.x), r2(e.y), Math.round((e.hp / e.mhp) * 100), e.elite ? 1 : 0, e.lvl, e.stun > 0 ? 1 : 0]);
+        en.push([e.id, e.type, r2(e.x), r2(e.y), Math.round((e.hp / e.mhp) * 100), e.elite ? 1 : 0, e.lvl, e.stun > 0 ? 1 : 0, e.affName || '', e.event ? 1 : 0]);
       }
-      const msg = { t: 's', pl, en, ev: p.ev, me: [Math.ceil(p.hp), p.st.mhp, Math.floor(p.mp), p.st.mmp, p.h.xp, need(p.h.lvl), p.h.lvl, p.h.gold, r2(p.cd1), r2(p.cd2), r2(p.buff)] };
+      const msg = { t: 's', pl, en, ev: p.ev, me: [Math.ceil(p.hp), p.st.mhp, Math.floor(p.mp), p.st.mmp, p.h.xp, need(p.h.lvl), p.h.lvl, p.h.gold, r2(p.cd1), r2(p.cd2), r2(p.buff), r2(p.cd3), pointsLeft(p.h), p.spin > 0 ? 1 : 0] };
       if (sendGround) {
         const gr = [];
         for (const g of this.ground.values()) if (this.canSee(p, g) && Math.abs(g.x - p.x) < 20 && Math.abs(g.y - p.y) < 20) {
@@ -753,11 +1050,16 @@ export class Game {
         msg.pt = p.party ? [...p.party.members].filter((id) => id !== p.id).map((id) => this.players.get(id)).filter(Boolean)
           .map((o) => [o.id, o.h.name, o.h.cls, o.h.lvl, Math.round((o.hp / o.st.mhp) * 100), r2(o.x), r2(o.y), o.dead ? 1 : 0]) : [];
         msg.tp = Math.ceil(p.tpCd);
+        msg.bf = Object.entries(p.buffs).map(([k, t]) => [k, Math.ceil(t)]);
+        msg.sh = this.shrines.map((sh) => (sh.cd > 0 ? 0 : 1));
+        const ev = this.event;
+        msg.evt = ev ? [r2(ev.x), r2(ev.y), ev.state, ev.wave, ev.waves, ev.mobs.size, ZONE[ev.b], Math.ceil(ev.t)] : null;
       }
+      if (this.tickN % (TICK * 10) === 2) msg.lb = this.lb;
       if (this.tickN % (TICK * 2) === 0) msg.who = [...this.players.values()].map((o) => [o.id, o.h.name, o.h.lvl, o.h.cls, biomeAt(o.x, o.y), o.party && o.party === p.party ? 1 : 0]);
       if (p.invDirty) {
         p.invDirty = false;
-        msg.inv = { inv: p.h.inv, stash: p.h.stash, eq: p.h.eq, st: p.st };
+        msg.inv = { inv: p.h.inv, stash: p.h.stash, eq: p.h.eq, st: p.st, attr: p.h.attr, wps: p.h.wps, bounties: p.h.bounties };
       }
       this.send(p, msg);
       p.ev = [];

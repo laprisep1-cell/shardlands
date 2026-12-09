@@ -4,6 +4,19 @@ export const TICK = 20;          // server ticks per second
 export const MAX_LVL = 30;
 export const POT_PRICE = 20;
 export const SKILL2_LVL = 5;
+export const SKILL3_LVL = 12;
+export const ATTR_PER_LVL = 3;
+export const BUFF_TIME = 60;
+
+// ---------- attributes (3 points per level) ----------
+export const ATTRS = {
+  might: { name: 'Might', desc: '+2% Damage per point' },
+  agi: { name: 'Agility', desc: '+0.8% Attack Speed and +0.4% Move Speed per point' },
+  vit: { name: 'Vitality', desc: '+10 Life per point' },
+  spirit: { name: 'Spirit', desc: '+6 Mana and +0.2 Mana/sec per point' },
+};
+export const pointsLeft = (h) => Math.max(0, (h.lvl - 1) * ATTR_PER_LVL - Object.values(h.attr || {}).reduce((a, b) => a + b, 0));
+export const respecCost = (lvl) => 25 * lvl;
 
 export const need = (l) => Math.floor(60 * Math.pow(l, 1.8));
 
@@ -14,18 +27,21 @@ export const CLASSES = [
     desc: 'Twin waving bolts from afar.',
     s1: { name: 'Nova', cost: 30, cd: 1, desc: 'Burst of 16 bolts all around you.' },
     s2: { name: 'Blink', cost: 25, cd: 3, desc: 'Teleport up to 6 tiles toward the cursor.' },
+    s3: { name: 'Meteor', cost: 45, cd: 7, desc: 'Call down a meteor on the cursor for huge area damage.' },
   },
   {
     id: 'archer', name: 'Archer', hp: 160, hpL: 16, mp: 90, mpL: 5, def: 3, spd: 5.2, rof: 3.2, bs: 17, rng: 10.5, col: '#a5f07a',
     desc: 'Long piercing arrows.',
     s1: { name: 'Volley', cost: 25, cd: 0.8, desc: 'Five piercing arrows in a fan.' },
     s2: { name: 'Arrow Rain', cost: 40, cd: 4, desc: 'Arrows crash down on the cursor area.' },
+    s3: { name: 'Explosive Arrow', cost: 35, cd: 5, desc: 'A heavy arrow that explodes on impact.' },
   },
   {
     id: 'knight', name: 'Knight', hp: 220, hpL: 22, mp: 80, mpL: 4, def: 10, spd: 4.8, rof: 4.2, bs: 12, rng: 4.6, col: '#ffd27a',
     desc: 'Tough, short heavy slashes.',
     s1: { name: 'Shield Bash', cost: 30, cd: 1.5, desc: 'Stun and smash everything near you.' },
     s2: { name: 'War Cry', cost: 40, cd: 10, desc: 'Heal 25% and take half damage for 5s.' },
+    s3: { name: 'Whirlwind', cost: 40, cd: 8, desc: 'Spin for 3s, shredding everything around you.' },
   },
 ];
 
@@ -87,6 +103,10 @@ export const MONSTERS = {
   spider: { name: 'Webspinner', hp: 110, spd: 2.6, xp: 30, r: 0.4, dmg: 15, ai: 'kite', gold: 7, sh: { t: 1.5, k: 'aim', n: 3, sp: 0.3, bs: 5, col: '#f0f0ff', slow: 1 } },
   wraith: { name: 'Wraith', hp: 220, spd: 2.2, xp: 60, r: 0.4, dmg: 22, ai: 'blink', gold: 12, sh: { t: 1.2, k: 'ring', n: 6, bs: 6.5, col: '#9a7aff' } },
   golem: { name: 'Rune Golem', hp: 520, spd: 1, xp: 90, r: 0.5, dmg: 26, ai: 'chase', gold: 18, sh: { t: 2.2, k: 'ring', n: 16, bs: 4.5, col: '#7fe0ff' } },
+  boar: { name: 'Tusked Boar', hp: 90, spd: 2, xp: 16, r: 0.45, dmg: 12, ai: 'charge', gold: 5, sh: { t: 2.4, k: 'ring', n: 6, bs: 4.5, col: '#c88a5a' } },
+  harpy: { name: 'Harpy', hp: 90, spd: 3.4, xp: 34, r: 0.4, dmg: 15, ai: 'orbit', gold: 7, sh: { t: 1.2, k: 'aim', n: 2, sp: 0.2, bs: 9, col: '#ffd0f0' } },
+  imp: { name: 'Fire Imp', hp: 180, spd: 3.2, xp: 55, r: 0.35, dmg: 19, ai: 'kite', gold: 10, sh: { t: 1, k: 'aim', n: 3, sp: 0.18, bs: 8.5, col: '#ff7a1a' } },
+  tgoblin: { name: 'Treasure Goblin', hp: 500, spd: 4.4, xp: 150, r: 0.4, dmg: 0, ai: 'flee', gold: 300, tgob: true },
   // Zone bosses live in lairs (see LAIRS in world.js); the Hollow King holds the throne.
   warchief: { name: 'Grukk the Warchief', hp: 1400, spd: 1.8, xp: 300, r: 0.7, dmg: 14, ai: 'boss', gold: 120, boss: true },
   treant: { name: 'Elder Treant', hp: 2400, spd: 0.8, xp: 500, r: 0.8, dmg: 17, ai: 'boss', gold: 200, boss: true },
@@ -95,12 +115,14 @@ export const MONSTERS = {
 };
 export const SPAWNS = {
   1: ['slime', 'crab', 'crab'],
-  2: ['slime', 'goblin', 'goblin', 'wolf', 'wolf'],
-  3: ['bat', 'ent', 'goblin', 'skel', 'spider', 'spider'],
-  4: ['eye', 'skel', 'eye', 'wraith', 'golem'],
-  5: ['eye', 'skel', 'wraith', 'golem'],
+  2: ['slime', 'goblin', 'goblin', 'wolf', 'wolf', 'boar'],
+  3: ['bat', 'ent', 'goblin', 'skel', 'spider', 'spider', 'harpy', 'harpy'],
+  4: ['eye', 'skel', 'eye', 'wraith', 'golem', 'imp', 'imp'],
+  5: ['eye', 'skel', 'wraith', 'golem', 'imp'],
 };
-export const PACKS = { slime: [2, 3], crab: [2, 2], bat: [2, 3], wolf: [2, 3], spider: [1, 2] };
+export const PACKS = { slime: [2, 3], crab: [2, 2], bat: [2, 3], wolf: [2, 3], spider: [1, 2], harpy: [2, 3], imp: [2, 2] };
+// Champion packs roll one or two of these modifiers
+export const ELITE_AFFIXES = { fast: 'Fast', vampiric: 'Vampiric', armored: 'Armored', explosive: 'Explosive', frozen: 'Frozen', multishot: 'Multishot' };
 export const BOSS_LVL = 28;
 
 export function monsterScale(type, lvl, elite) {
@@ -118,8 +140,8 @@ export function monsterScale(type, lvl, elite) {
 export const EQ_SLOTS = ['weapon', 'helm', 'armor', 'gloves', 'boots', 'belt', 'amulet', 'ring1', 'ring2'];
 export const GEAR_TYPES = ['weapon', 'helm', 'armor', 'gloves', 'boots', 'belt', 'amulet', 'ring'];
 export const slotsFor = (type) => (type === 'ring' ? ['ring1', 'ring2'] : EQ_SLOTS.includes(type) ? [type] : []);
-export const RARITY = ['Normal', 'Magic', 'Rare', 'Legendary'];
-export const RARITY_COL = ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'];
+export const RARITY = ['Normal', 'Magic', 'Rare', 'Legendary', 'Set'];
+export const RARITY_COL = ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a', '#4fe07a'];
 
 export const INV_W = 10, INV_H = 6;     // backpack grid
 export const STASH_W = 10, STASH_H = 8; // camp stash grid
@@ -146,7 +168,25 @@ export const STACKS = {
   crystal: { slot: 'mat', name: 'Rare Crystal', max: STACK_MAX, rarity: 2, desc: 'Salvaged from Rare items. Reforges Rare items.' },
   ember: { slot: 'mat', name: 'Hollow Ember', max: STACK_MAX, rarity: 3, desc: 'Salvaged from Legendary items. Reforges Legendary items.' },
 };
-export const isStack = (it) => it.slot === 'potion' || it.slot === 'mat';
+// Gems: socket them into gear. Three of a kind combine into the next tier at the smith.
+export const GEMS = {
+  ruby: { name: 'Ruby', stat: 'dmg', vals: [5, 10, 18], col: '#e0313f', label: '+{v}% Damage' },
+  sapphire: { name: 'Sapphire', stat: 'mp', vals: [20, 45, 90], col: '#3f6fe0', label: '+{v} Mana' },
+  emerald: { name: 'Emerald', stat: 'crit', vals: [2, 4, 7], col: '#2fbf5a', label: '+{v}% Crit Chance' },
+  topaz: { name: 'Topaz', stat: 'hp', vals: [25, 60, 120], col: '#ffb020', label: '+{v} Life' },
+  amethyst: { name: 'Amethyst', stat: 'def', vals: [8, 18, 35], col: '#a04ae0', label: '+{v} Armor' },
+  diamond: { name: 'Diamond', stat: 'mf', vals: [6, 12, 20], col: '#e8f4ff', label: '+{v}% Magic Find' },
+};
+export const GEM_TIERS = ['Chipped', '', 'Flawless'];
+for (const g in GEMS) for (let t = 1; t <= 3; t++) {
+  const G = GEMS[g];
+  STACKS[g + t] = { slot: 'gem', gem: g, tier: t, name: `${GEM_TIERS[t - 1]} ${G.name}`.trim(), max: STACK_MAX, rarity: t - 1, desc: `Socket into gear: ${G.label.replace('{v}', G.vals[t - 1])}. Combine 3 at the smith for a better gem.` };
+}
+export const gemBonus = (kind) => { const S = STACKS[kind]; return S && S.gem ? [GEMS[S.gem].stat, GEMS[S.gem].vals[S.tier - 1]] : null; };
+export const gemText = (kind) => { const S = STACKS[kind], G = GEMS[S.gem]; return `${S.name}: ${G.label.replace('{v}', G.vals[S.tier - 1])}`; };
+export const combineCost = (tier) => [0, 40, 150][tier] || 0;
+export const unsocketCost = 30;
+export const isStack = (it) => it.slot === 'potion' || it.slot === 'mat' || it.slot === 'gem';
 
 // Forge recipes: rarity -> cost to reforge (Normal items get imbued into Magic)
 export const FORGE = [
@@ -154,9 +194,11 @@ export const FORGE = [
   { mat: 'arcane', n: 3, gold: (l) => 20 + l * 5, verb: 'Reforge' },
   { mat: 'crystal', n: 2, gold: (l) => 40 + l * 10, verb: 'Reforge' },
   { mat: 'ember', n: 1, gold: (l) => 100 + l * 20, verb: 'Reforge' },
+  { mat: 'ember', n: 2, gold: (l) => 150 + l * 25, verb: 'Reforge' },
 ];
 // Salvage yields: rarity -> [material, min, max]
-export const SALVAGE = [['dust', 1, 3], ['arcane', 1, 2], ['crystal', 1, 2], ['ember', 1, 1]];
+export const SALVAGE = [['dust', 1, 3], ['arcane', 1, 2], ['crystal', 1, 2], ['ember', 1, 1], ['ember', 1, 2]];
+export const SELL_MULT = [1, 3, 8, 20, 25];
 
 // Non-weapon gear families. base(l) gives the implicit stats before a ±10% roll.
 export const GEAR = {
@@ -196,6 +238,37 @@ export const GEAR = {
     gemring: { size: [1, 1], names: ['Glass Ring', 'Sapphire Ring', 'Amethyst Ring', 'Star Ring'], base: () => ({}), desc: 'Jewelry' },
   },
 };
+// Set items (green): wear 2 or 4 pieces of the same set for bonuses.
+export const SETS = {
+  oak: {
+    name: "Warden's Oak", pieces: { helm: 'greathelm', armor: 'plate', gloves: 'gauntlets', boots: 'greaves' },
+    names: { helm: "Warden's Visage", armor: "Warden's Bark", gloves: "Warden's Grip", boots: "Warden's Roots" },
+    bonus: { 2: { desc: '+20% Life', fn: (s) => { s.mhpMul += 0.2; } }, 4: { desc: '+40 Armor and regenerate 2% Life per second', fn: (s) => { s.def += 40; s.legs.push('regen'); } } },
+  },
+  storm: {
+    name: "Stormcaller's Regalia", pieces: { weapon: null, amulet: 'pendant', ring: 'gemring', belt: 'sash' },
+    names: { weapon: "Stormcaller's Focus", amulet: "Stormcaller's Eye", ring: "Stormcaller's Band", belt: "Stormcaller's Cord" },
+    bonus: { 2: { desc: '+15% Attack Speed', fn: (s) => { s.as += 15; } }, 4: { desc: '+40% Damage and skills cost 40% less Mana', fn: (s) => { s.dmg += 40; s.legs.push('focus'); } } },
+  },
+  shadow: {
+    name: 'Shadowstep', pieces: { helm: 'hood', gloves: 'wraps', boots: 'sandals', ring: 'signet' },
+    names: { helm: 'Shadowstep Cowl', gloves: 'Shadowstep Wraps', boots: 'Shadowstep Treads', ring: 'Shadowstep Seal' },
+    bonus: { 2: { desc: '+12% Move Speed', fn: (s) => { s.ms += 12; } }, 4: { desc: '+15% Crit Chance and skill cooldowns 40% shorter', fn: (s) => { s.crit += 15; s.legs.push('echo'); } } },
+  },
+};
+export const setCount = (eq, key) => Object.values(eq || {}).filter((it) => it && it.set === key).length;
+
+// Shrines grant a 60s buff to whoever touches them (and their party nearby)
+export const SHRINE_TYPES = {
+  power: { name: 'Shrine of Power', desc: '+50% Damage', col: '#ff5a3a' },
+  swift: { name: 'Shrine of Haste', desc: '+25% Attack and Move Speed', col: '#7fe0ff' },
+  fortune: { name: 'Shrine of Fortune', desc: '+100% Gold and +75% Magic Find', col: '#ffd23f' },
+  wisdom: { name: 'Shrine of Wisdom', desc: '+50% Experience', col: '#c58cff' },
+  guard: { name: 'Shrine of Protection', desc: 'Take 40% less damage', col: '#7fe06a' },
+};
+export const GAMBLE_SLOTS = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'belt', 'amulet', 'ring'];
+export const gamblePrice = (slot, lvl) => Math.round((30 + lvl * 12) * (slot === 'weapon' || slot === 'armor' ? 1.5 : 1));
+
 export const BASE_LABEL = { def: 'Armor', hp: 'Life', mp: 'Mana', ms: '% Move Speed', as: '% Attack Speed', crit: '% Crit Chance' };
 
 // Affix: label, value(ilvl) before randomisation, optional cap, magic prefix word
@@ -210,6 +283,8 @@ export const AFFIXES = {
   loh: { label: '+{v} Life on Hit', base: (l) => 1 + l * 0.4, word: 'Leeching' },
   mpr: { label: '+{v} Mana / sec', base: (l) => 1 + l * 0.15, word: 'Focused' },
   xp: { label: '+{v}% Experience', base: (l) => 4 + l * 0.5, cap: 30, word: 'Wise' },
+  mf: { label: '+{v}% Magic Find', base: (l) => 5 + l * 0.8, cap: 40, word: 'Lucky' },
+  gf: { label: '+{v}% Gold Find', base: (l) => 8 + l, cap: 60, word: 'Gilded' },
 };
 export const RARE_WORDS_A = ['Grim', 'Storm', 'Dusk', 'Bone', 'Ember', 'Frost', 'Hollow', 'Rune', 'Blood', 'Star', 'Raven', 'Doom'];
 export const RARE_WORDS_B = ['Bite', 'Song', 'Ward', 'Fang', 'Veil', 'Spire', 'Coil', 'Mark', 'Brand', 'Shard', 'Call', 'Gaze'];
@@ -235,27 +310,42 @@ export const affixText = (k, v) => AFFIXES[k].label.replace('{v}', v);
 
 // Computed hero stats from class, level and equipment. Used by the server for rules
 // and by the client for display and movement prediction.
-export function heroStats(h) {
-  const k = CLASSES[h.cls];
-  const s = { mhp: k.hp + (h.lvl - 1) * k.hpL, mmp: k.mp + (h.lvl - 1) * k.mpL, def: k.def + h.lvl, dmgMin: 4, dmgMax: 7, dmg: 0, as: 0, ms: 0, crit: 5, loh: 0, mpr: 3, xp: 0, legs: [] };
+export function heroStats(h, buffs = {}) {
+  const k = CLASSES[h.cls], at = h.attr || {};
+  const s = { mhp: k.hp + (h.lvl - 1) * k.hpL, mmp: k.mp + (h.lvl - 1) * k.mpL, def: k.def + h.lvl, dmgMin: 4, dmgMax: 7, dmg: 0, as: 0, ms: 0, crit: 5, loh: 0, mpr: 3, xp: 0, mf: 0, gf: 0, dr: 0, mhpMul: 1, legs: [], sets: {} };
+  const add = (a, v) => { if (a === 'hp') s.mhp += v; else if (a === 'mp') s.mmp += v; else s[a] = (s[a] || 0) + v; };
   for (const slot of EQ_SLOTS) {
     const it = h.eq && h.eq[slot];
     if (!it) continue;
-    const add = (a, v) => { if (a === 'hp') s.mhp += v; else if (a === 'mp') s.mmp += v; else s[a] = (s[a] || 0) + v; };
     if (it.base.dmg) { s.dmgMin = it.base.dmg[0]; s.dmgMax = it.base.dmg[1]; }
     for (const a in it.base) if (a !== 'dmg') add(a, it.base[a]);
     for (const a in it.aff) add(a, it.aff[a]);
+    for (const g of it.gems || []) { const b = gemBonus(g); if (b) add(b[0], b[1]); }
     if (it.leg) s.legs.push(it.leg);
+    if (it.set) s.sets[it.set] = (s.sets[it.set] || 0) + 1;
   }
+  // attributes
+  s.dmg += (at.might || 0) * 2; s.as += (at.agi || 0) * 0.8; s.ms += (at.agi || 0) * 0.4;
+  s.mhp += (at.vit || 0) * 10; s.mmp += (at.spirit || 0) * 6; s.mpr += (at.spirit || 0) * 0.2;
+  // set bonuses
+  for (const key in s.sets) for (const n of [2, 4]) if (s.sets[key] >= n) SETS[key].bonus[n].fn(s);
+  s.mhp = Math.round(s.mhp * s.mhpMul);
   if (s.legs.includes('frenzy')) s.as += 25;
   if (s.legs.includes('windwalk')) s.ms += 20;
-  s.as = Math.min(s.as, 60); s.ms = Math.min(s.ms, 30); s.crit = Math.min(s.crit, 50);
+  s.as = Math.min(s.as, 60); s.ms = Math.min(s.ms, 30); s.crit = Math.min(s.crit, 50); s.mf = Math.min(s.mf, 200);
+  // shrine buffs stack on top of the caps
+  if (buffs.power) s.dmg += 50;
+  if (buffs.swift) { s.as += 25; s.ms += 25; }
+  if (buffs.fortune) { s.gf += 100; s.mf += 75; }
+  if (buffs.wisdom) s.xp += 50;
+  if (buffs.guard) s.dr = 0.4;
   s.spd = k.spd * (1 + s.ms / 100);
   s.rof = k.rof * (1 + s.as / 100);
   s.lvlMult = 1 + (h.lvl - 1) * 0.05;
   s.weaponLeg = (h.eq && h.eq.weapon && h.eq.weapon.leg) || null;
   s.wt = (h.eq && h.eq.weapon && h.eq.weapon.wt) || STARTER_WEAPON[h.cls];
   s.rof *= WEAPONS[s.wt].rof;
+  s.mpr = Math.round(s.mpr * 10) / 10;
   return s;
 }
 

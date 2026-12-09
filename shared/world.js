@@ -81,6 +81,35 @@ for (const l of LAIRS) {
   }
 }
 
+// Clear a small walkable patch (no trees, rocks or water) for a landmark
+function clearAt(cx, cy, r, keepBiome) {
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + r) {
+    const i = ((cy | 0) + y) * N + (cx | 0) + x;
+    if (biome[i] === CAMP) continue;
+    const b = biome[i] === WATER ? keepBiome : biome[i];
+    tiles[i] = b; biome[i] = b;
+  }
+}
+const ringPoint = (ang, r) => ({ x: Math.floor(C + Math.cos(ang) * r * C) + 0.5, y: Math.floor(C + Math.sin(ang) * r * C) + 0.5 });
+
+// Shrines: touch for a 60s buff. Spread through every zone.
+const SHRINE_KEYS = ['power', 'swift', 'fortune', 'wisdom', 'guard'];
+export const SHRINES = [0.86, 0.72, 0.64, 0.5, 0.42, 0.36, 0.26, 0.2, 0.78, 0.55, 0.68, 0.3].map((r, i) => {
+  const p = ringPoint(i * 2.39 + 0.5, r);
+  return { id: i, type: SHRINE_KEYS[i % 5], ...p };
+});
+
+// Waypoints: walk past one to unlock it, then travel between unlocked ones.
+export const WAYPOINTS = [
+  { id: 'camp', name: 'Camp', x: SPAWN.x + 2.5, y: SPAWN.y + 2.5 },
+  { id: 'low', name: 'Lowland Crossing', ...ringPoint(1.25, 0.7) },
+  { id: 'mid', name: 'Midland Grove', ...ringPoint(2.75, 0.44) },
+  { id: 'god', name: 'Godlands Spire', ...ringPoint(4.45, 0.23) },
+  { id: 'throne', name: 'Throne Gate', ...ringPoint(0.2, 0.13) },
+];
+for (const sh of SHRINES) clearAt(sh.x, sh.y, 1, GRASS);
+for (const w of WAYPOINTS) if (w.id !== 'camp') clearAt(w.x, w.y, 2, GRASS);
+
 export const tileAt = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? WATER : tiles[(y | 0) * N + (x | 0)]);
 export const biomeAt = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? WATER : biome[(y | 0) * N + (x | 0)]);
 export const solid = (x, y) => { const t = tileAt(x, y); return t === WATER || t === TREE || t === ROCK; };

@@ -63,7 +63,7 @@ export function sortContainer(c) {
   const all = c.items.slice();
   const saved = all.map((o) => [o, o.gx, o.gy, o.n]);
   c.items = [];
-  const order = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'belt', 'amulet', 'ring', 'potion', 'mat'];
+  const order = ['weapon', 'armor', 'helm', 'gloves', 'boots', 'belt', 'amulet', 'ring', 'potion', 'gem', 'mat'];
   all.sort((a, b) => {
     const [aw, ah] = itemSize(a), [bw, bh] = itemSize(b);
     return bw * bh - aw * ah || order.indexOf(a.slot) - order.indexOf(b.slot) || b.rarity - a.rarity || (b.ilvl || 0) - (a.ilvl || 0) || String(a.kind).localeCompare(String(b.kind));
