@@ -88,6 +88,13 @@ const SFX = {
   bell: () => notes([880, 1320], 0.12, { type: 'sine', t: 0.5, v: 0.12 }),
   chat: () => tone({ type: 'sine', f: 1200, t: 0.05, v: 0.04 }),
   error: () => tone({ type: 'square', f: 160, t: 0.12, v: 0.07 }),
+  meteor: () => { tone({ type: 'sawtooth', f: 600, f2: 60, t: 0.8, v: 0.14, lp: 1500 }); noise({ t: 0.8, f: 1200, f2: 200, v: 0.1 }); },
+  boom: () => { tone({ type: 'sine', f: 140, f2: 30, t: 0.5, v: 0.3 }); noise({ t: 0.5, f: 800, f2: 100, v: 0.25, type: 'lowpass' }); },
+  gem: () => notes([1568, 2093, 2637], 0.05, { type: 'sine', t: 0.3, v: 0.07 }),
+  shrine: () => { notes([523, 659, 784, 1047], 0.07, { type: 'triangle', t: 0.4, v: 0.1 }); noise({ t: 0.8, f: 6000, v: 0.03, q: 3 }); },
+  goblin: () => notes([988, 784, 988, 1175], 0.06, { type: 'square', t: 0.1, v: 0.07 }),
+  bounty: () => notes([659, 784, 988, 1319], 0.09, { type: 'square', t: 0.25, v: 0.09 }),
+  waypoint: () => { tone({ type: 'sine', f: 330, f2: 990, t: 0.5, v: 0.1 }); tone({ type: 'sine', f: 495, f2: 1485, t: 0.5, v: 0.06 }); },
 };
 const GAP = { hit: 0.05, crit: 0.05, coin: 0.08, kill: 0.06, bolt3: 0.05, spark: 0.04, knife: 0.05, chat: 0.2, hurt: 0.08 };
 export function sfx(name) {

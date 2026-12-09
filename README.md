@@ -31,6 +31,20 @@ All art is drawn in code: 8-bit sprites for characters and monsters, plus a sepa
 - **Boss lairs.** Grukk the Warchief (Lowlands, level 8), the Elder Treant (Midlands, 15), the Lich of Ash (Godlands, 24) and the Hollow King (the throne, 28). Each has its own attack phases and summons, and gets more health when more heroes are nearby. Lairs are marked on the minimap.
 - **Monsters by zone:** slimes and crabs, goblins and wolf packs, bats, ents, webspinners (their webs slow you) and bone mages, then watchers, blinking wraiths and rune golems. Monster level rises the deeper you go into each zone.
 - **Sound and music.** Every sound effect is synthesized, and each weapon family has its own sound. There are two music tracks, a calm one and a boss track. The settings menu has toggles for music, sound effects and damage numbers, plus a volume slider.
+- **Attributes.** You get 3 points per level to put into Might, Agility, Vitality or Spirit (C). Borin can reset them for gold.
+- **Third skills at level 12 (R).** Meteor (Wizard), Explosive Arrow (Archer), Whirlwind (Knight).
+- **Gems and sockets.** Weapons, chest armor, helms and amulets can roll up to 3 sockets. There are 6 gem types: ruby (damage), sapphire (mana), emerald (crit), topaz (life), amethyst (armor) and diamond (magic find). Each comes in 3 tiers. Drag a gem onto gear to socket it. At the smith you can combine 3 gems into the next tier or unsocket them for gold.
+- **Set items (green).** There are three 4-piece sets: Warden's Oak, Stormcaller's Regalia and Shadowstep. Wearing 2 or 4 pieces of one set gives bonuses. Tooltips show which pieces you're wearing.
+- **Magic find and gold find** affixes boost the quality of drops and the gold you get.
+- **Champion modifiers.** Champion packs roll Fast, Vampiric, Armored, Explosive (bullet nova on death), Frozen (slowing shots) or Multishot.
+- **Treasure goblins.** They're rare, they run from you, and they escape after 30 seconds. Catch one for a pile of loot and gems.
+- **Shrines.** 12 shrines are spread across the map: Power, Haste, Fortune, Wisdom and Protection. Each gives a 60-second buff to you and party members nearby.
+- **Shard Meteor events.** A meteor crashes near the heroes every few minutes. Defend it through 3 waves, and everyone who helped gets a loot cache.
+- **Bounties (B).** You always have 3 bounties: kill monster types, champions, a zone boss, or clear a meteor. Each pays gold, XP and a loot cache. Rerolling one costs 50 gold.
+- **Waypoints.** 5 waypoint stones, one in camp and one in each deeper area. Walk past one to unlock it, then press E at any stone to travel.
+- **Gambling.** Pella sells mystery items for any slot, with better odds than normal drops.
+- **Hall of Heroes.** A top-10 leaderboard in the Players window.
+- **New monsters:** tusked boars that charge, harpies and fire imps.
 - **Saved heroes.** Characters are saved on the server and tied to a secret token stored in your browser. Death is softcore: you lose 10% of your gold and respawn at camp.
 
 ## Run it locally
@@ -44,7 +58,7 @@ npm start
 
 Open http://localhost:8080. To play together on your network, have friends open `http://YOUR-PC-IP:8080`.
 
-`npm run dev` restarts the server when files change. `npm test` runs a headless two-player test that covers joining, chat, combat, XP, loot, inventory moves, sorting, salvage and saving.
+`npm run dev` restarts the server when files change. `npm test` runs a headless two-player test (joining, chat, combat, XP, loot, inventory, saving) and a mechanics test (attributes, skills, gems, sets, gambling, shrines, waypoints, champions, treasure goblins, bounties, meteor events, leaderboard).
 
 ## Play it
 
@@ -69,7 +83,8 @@ Heroes are saved to `data/players.json`. Set `DATA_FILE=/path/on/a/persistent/di
 | Aim, attack | mouse, hold left button (F toggles auto-attack) | right thumb |
 | Skill 1 / Skill 2 | right-click or Space / Q | skill buttons |
 | Potions | 1 / 2 | potion buttons |
-| Inventory, players & party, settings, help | Tab, P, O, H | buttons |
+| Skill 3 (level 12) | R | skill button |
+| Inventory, character, bounties, players & party, settings, help | Tab, C, B, P, O, H | buttons |
 | Pick up loot, talk to NPCs | E, or click them | tap |
 | Chat | Enter | — |
 

@@ -1,6 +1,6 @@
 // Shardlands client: connects to the server, predicts your movement, renders the shared world.
-import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, LAIRS, biomeAt, solid, blocksShot, inCamp, moveObj } from '../shared/world.js';
-import { CLASSES, primaryShots, MONSTERS, TICK, SKILL2_LVL } from '../shared/content.js';
+import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, LAIRS, SHRINES, WAYPOINTS, biomeAt, solid, blocksShot, inCamp, moveObj } from '../shared/world.js';
+import { CLASSES, primaryShots, MONSTERS, TICK, SKILL2_LVL, SKILL3_LVL, SHRINE_TYPES, RARITY_COL } from '../shared/content.js';
 import { SPR, buildMaps, itemIcon } from './art.js';
 import * as UI from './ui.js';
 import { SERVER_URL } from './config.js';
@@ -12,7 +12,7 @@ const cv = $('game'), g = cv.getContext('2d');
 const PI2 = Math.PI * 2, rnd = Math.random;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const { map: mapCv, mini: miniCv } = buildMaps();
-const RCOL = ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'];
+const RCOL = RARITY_COL;
 
 // ---------- shared client state (read by ui.js) ----------
 export const G = {
@@ -23,6 +23,7 @@ export const G = {
   players: new Map(), enemies: new Map(), ground: [], ebs: new Map(), pbs: [], fx: [], aoes: [],
   auto: false, walkTo: null, hoverLoot: null, hoverNpc: null, hoverPlayer: null,
   party: [], who: [], tpCd: 0, seenGround: new Set(),
+  buffs: [], shrineReady: SHRINES.map(() => 1), event: null, lb: [], hero: { attr: {}, wps: ['camp'], bounties: [] },
   send(o) { if (G.ws && G.ws.readyState === 1) G.ws.send(JSON.stringify(o)); },
 };
 let SC = 4, TS = 32, shake = 0, hurtFlash = 0;
@@ -99,25 +100,29 @@ function onSnap(m) {
   for (const id of G.players.keys()) if (!seen.has(id)) G.players.delete(id);
   const seenE = new Set();
   for (const a of m.en) {
-    const [id, type, x, y, hp, elite, lvl, stun] = a;
+    const [id, type, x, y, hp, elite, lvl, stun, affName, ev] = a;
     seenE.add(id);
     let e = G.enemies.get(id);
     if (!e) { e = { x, y, flash: 0, ph: rnd() * 6, face: 1 }; G.enemies.set(id, e); }
     else if (Math.hypot(x - e.x, y - e.y) > 3) { e.x = x; e.y = y; } // teleports snap instead of sliding
     if (x !== e.tx) e.face = x < (e.tx ?? x) ? -1 : 1;
-    Object.assign(e, { type, tx: x, ty: y, hp, elite, lvl, stun });
+    Object.assign(e, { type, tx: x, ty: y, hp, elite, lvl, stun, affName, ev });
   }
   for (const id of G.enemies.keys()) if (!seenE.has(id)) G.enemies.delete(id);
   G.meArr = m.me;
   if (m.gr) {
-    G.ground = m.gr.map(([id, x, y, r, name, slot, kind, tier, leg]) => ({ id, x, y, r, name, slot, kind, tier, leg }));
+    G.ground = m.gr.map(([id, x, y, r, name, slot, kind, tier, leg, set]) => ({ id, x, y, r, name, slot, kind, tier, leg, set }));
     let best = 0;
-    for (const it of G.ground) if (!G.seenGround.has(it.id)) { G.seenGround.add(it.id); if (it.slot !== 'potion' && it.slot !== 'mat') best = Math.max(best, it.r); }
-    if (best >= 1) sfx('drop' + best);
+    for (const it of G.ground) if (!G.seenGround.has(it.id)) { G.seenGround.add(it.id); if (it.slot !== 'potion' && it.slot !== 'mat' && it.slot !== 'gem') best = Math.max(best, it.r); }
+    if (best >= 1) sfx('drop' + Math.min(3, best));
   }
   if (m.pt) { G.party = m.pt.map(([id, name, cls, lvl, hp, x, y, dead]) => ({ id, name, cls, lvl, hp, x, y, dead })); G.tpCd = m.tp || 0; UI.renderParty(); }
   if (m.who) { G.who = m.who.map(([id, name, lvl, cls, b, party]) => ({ id, name, lvl, cls, zone: ZONE[b] || '', party })); UI.renderPlayers(); }
-  if (m.inv) { const had = !!G.inv; G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; UI.renderInventory(); if (had) UI.invChanged(); }
+  if (m.inv) { const had = !!G.inv; G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; Object.assign(G.hero, { attr: m.inv.attr, wps: m.inv.wps, bounties: m.inv.bounties }); UI.renderInventory(); UI.renderPanels(); if (had) UI.invChanged(); }
+  if (m.bf) G.buffs = m.bf;
+  if (m.sh) G.shrineReady = m.sh;
+  if ('evt' in m) G.event = m.evt ? { x: m.evt[0], y: m.evt[1], state: m.evt[2], wave: m.evt[3], waves: m.evt[4], left: m.evt[5], zone: m.evt[6], t: m.evt[7] } : null;
+  if (m.lb) { G.lb = m.lb; UI.renderPlayers(); }
   for (const e of m.ev) onEvent(e);
 }
 
@@ -138,8 +143,19 @@ function onEvent(e) {
       if (k === 'forge') { burst(x, y, '#ffb05a', 14); sfx('forge'); }
       if ((k === 'hp' || k === 'mp') && G.me && Math.hypot(x - G.me.x, y - G.me.y) < 1) sfx('potion');
       if (k === 'blink' && G.me && Math.hypot(x - G.me.x, y - G.me.y) < 12) sfx('blink');
+      if (k === 'boom') { burst(x, y, '#ff9a4a', 26); ring(x, y, '#ffd23f', e[4] || 2.5); ring(x, y, '#ff5a1a', (e[4] || 2.5) * 0.6); shake = 0.25; sfx('boom'); }
+      if (k === 'spin') { ring(x, y, '#ffd27a', 2.6); if (G.me && Math.hypot(x - G.me.x, y - G.me.y) < 1) sfx('slash'); }
+      if (k === 'gem') { burst(x, y, '#ffe08a', 10); sfx('gem'); }
+      if (k === 'shrine') { burst(x, y, '#ffffff', 16); ring(x, y, '#ffffff', 2); }
+      if (k === 'jackpot') { burst(x, y, '#ffd23f', 40); ring(x, y, '#ffd23f', 3); sfx('drop3'); }
+      if (k === 'waypoint') { ring(x, y, '#4aa8ff', 1.6); burst(x, y, '#4aa8ff', 12); sfx('blink'); }
       break;
     }
+    case 'meteor': sfx('meteor'); shake = 0.4; UI.addChat('', `A Shard Meteor crashed in the ${ZONE[biomeAt(e[1], e[2])] || 'wilds'}. It's marked on your minimap.`, false, true); break;
+    case 'shrine': sfx('shrine'); break;
+    case 'goblin': sfx('goblin'); break;
+    case 'bounty': sfx('bounty'); break;
+    case 'wpfound': sfx('waypoint'); break;
     case 'roar': sfx('roar'); shake = 0.6; break;
     case 'pinv': sfx('bell'); UI.partyInvite(e[1], e[2]); break;
     case 'msg': UI.toast(e[1], e[2]); if (/^Picked up|^\+ /.test(e[1])) sfx('pickup'); if (/^Salvaged/.test(e[1])) sfx('salvage'); break;
@@ -160,13 +176,16 @@ function spawnShots(x, y, a, shots, remote) {
 }
 function skillFx(e) {
   const [, pid, k, cls, x, y, ang, tx, ty] = e, id = CLASSES[cls].id;
-  if (G.me && Math.hypot(x - G.me.x, y - G.me.y) < 14) sfx({ wizard: ['nova', 'blink'], archer: ['volley', 'rain'], knight: ['bash', 'warcry'] }[id][k - 1]);
+  if (G.me && Math.hypot(x - G.me.x, y - G.me.y) < 14) sfx({ wizard: ['nova', 'blink', 'meteor'], archer: ['volley', 'rain', 'bolt'], knight: ['bash', 'warcry', 'warcry'] }[id][k - 1]);
   if (id === 'wizard' && k === 1) { spawnShots(x, y, 0, Array.from({ length: 16 }, (_, i) => ({ da: (i * PI2) / 16, bs: 13, rng: 6.5, w: 4, h: 4, r: 0.25, col: '#ffe08a', look: 'bolt3', wave: 0, pierce: false })), pid !== G.id); ring(x, y, '#ffe08a', 3); }
   if (id === 'wizard' && k === 2) { ring(tx, ty, '#c58cff', 1.4); burst(tx, ty, '#c58cff', 10); }
   if (id === 'archer' && k === 1) spawnShots(x, y, ang, [-2, -1, 0, 1, 2].map((i) => ({ da: i * 0.12, bs: 19, rng: 12, w: 9, h: 3, r: 0.22, col: '#eaffc0', look: 'arrow', wave: 0, pierce: true })), pid !== G.id);
   if (id === 'archer' && k === 2) G.aoes.push({ x: tx, y: ty, r: 2.5, t: 0.6 });
   if (id === 'knight' && k === 1) { ring(x, y, '#ffd27a', 3.2); shake = 0.2; }
   if (id === 'knight' && k === 2) { ring(x, y, '#ff7a5a', 2); num(x, y - 1.3, 'WAR CRY!', '#ffb09a', 1.2); }
+  if (id === 'wizard' && k === 3) G.aoes.push({ x: tx, y: ty, r: 3, t: 0.8, max: 0.8, col: '#ff7a1a', meteor: true });
+  if (id === 'archer' && k === 3) spawnShots(x, y, ang, [{ da: 0, bs: 14, rng: 10, w: 10, h: 4, r: 0.3, col: '#ff9a4a', look: 'arrow', wave: 0, pierce: false }], pid !== G.id);
+  if (id === 'knight' && k === 3) num(x, y - 1.3, 'WHIRLWIND!', '#ffd27a', 1.2);
 }
 
 // ---------- input ----------
@@ -183,6 +202,9 @@ addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Space') { e.preventDefault(); skill(1); }
   if (e.code === 'KeyQ') skill(2);
+  if (e.code === 'KeyR') skill(3);
+  if (e.code === 'KeyC') UI.toggle('w-char');
+  if (e.code === 'KeyB') UI.toggle('w-bounty');
   if (e.code === 'Digit1') G.send({ t: 'pot', k: 'hp' });
   if (e.code === 'Digit2') G.send({ t: 'pot', k: 'mp' });
 
@@ -230,7 +252,8 @@ const worldMouse = () => ({ x: G.me.x + (mouse.x - cv.width / 2) / TS, y: G.me.y
 export function skill(k) {
   if (!G.me || G.me.dead || !G.meArr) return;
   if (k === 2 && G.meArr[6] < SKILL2_LVL) return UI.toast(`${CLASSES[G.me.cls].s2.name} unlocks at level ${SKILL2_LVL}`, '#a89bc4');
-  if ((k === 1 ? G.meArr[8] : G.meArr[9]) > 0) return;
+  if (k === 3 && G.meArr[6] < SKILL3_LVL) return UI.toast(`${CLASSES[G.me.cls].s3.name} unlocks at level ${SKILL3_LVL}`, '#a89bc4');
+  if ([0, G.meArr[8], G.meArr[9], G.meArr[11]][k] > 0) return;
   const w = worldMouse();
   G.send({ t: 'skill', k, ang: G.me.ang, tx: w.x, ty: w.y });
 }
@@ -255,8 +278,10 @@ function useKey() {
     else G.walkTo = { id: it.id, x: it.x, y: it.y };
     return;
   }
+  if (nearWaypoint()) return UI.toggle('w-wp');
   interact();
 }
+export function nearWaypoint() { return WAYPOINTS.find((w) => Math.hypot(w.x - G.me.x, w.y - G.me.y) < 2.6) || null; }
 export function nearNpc() { for (const k in NPCS) if (Math.hypot(G.me.x - NPCS[k].x, G.me.y - NPCS[k].y) < NPC_RANGE) return k; return null; }
 
 // ---------- simulation ----------
@@ -313,7 +338,7 @@ function update(dt) {
     if (!dead && !b.pierce) for (const e of G.enemies.values()) if (Math.hypot(e.x - b.x, e.y - b.y) < MONSTERS[e.type].r + b.r) { dead = true; break; }
     if (dead) G.pbs.splice(i, 1);
   }
-  for (let i = G.aoes.length - 1; i >= 0; i--) { const a = G.aoes[i]; a.t -= dt; if (a.t <= 0) { G.aoes.splice(i, 1); burst(a.x, a.y, '#eaffc0', 18); ring(a.x, a.y, '#eaffc0', a.r); shake = 0.12; } }
+  for (let i = G.aoes.length - 1; i >= 0; i--) { const a = G.aoes[i]; a.t -= dt; if (a.t <= 0) { G.aoes.splice(i, 1); if (!a.meteor) { burst(a.x, a.y, '#eaffc0', 18); ring(a.x, a.y, '#eaffc0', a.r); shake = 0.12; } } }
   for (let i = G.fx.length - 1; i >= 0; i--) { const f = G.fx[i]; f.life -= dt; if (f.k === 'n') f.y -= dt * 1.1; if (f.k === 'p') { f.x += f.vx * dt; f.y += f.vy * dt; } if (f.life <= 0) G.fx.splice(i, 1); }
   shake = Math.max(0, shake - dt); hurtFlash = Math.max(0, hurtFlash - dt);
   setMood([...G.enemies.values()].some((e) => MONSTERS[e.type].boss && Math.hypot(e.x - me.x, e.y - me.y) < 24) ? 'boss' : 'calm');
@@ -359,17 +384,39 @@ function render(now) {
     if (G.me && Math.hypot(G.me.x - n.x, G.me.y - n.y) < NPC_RANGE) label('[E]', ox + n.x * TS, dy - SC * 5, '#ffd23f');
   }
 
+  // shrines, waypoints, the meteor
+  SHRINES.forEach((sh, i) => {
+    if (Math.abs(sh.x - cam.x) > W / TS || Math.abs(sh.y - cam.y) > H / TS) return;
+    const ready = G.shrineReady[i], dy = drawSpr(ready ? 'shrine_' + sh.type : 'shrine_off', sh.x, sh.y, ox, oy, false, ready ? Math.sin(now / 300) * SC * 0.5 : 0);
+    if (ready) { g.fillStyle = SHRINE_TYPES[sh.type].col + '33'; g.beginPath(); g.arc(ox + sh.x * TS, oy + sh.y * TS - SC * 6, TS * 0.7, 0, PI2); g.fill(); }
+    if (G.me && Math.hypot(G.me.x - sh.x, G.me.y - sh.y) < 6) label(ready ? `${SHRINE_TYPES[sh.type].name}: ${SHRINE_TYPES[sh.type].desc}` : 'Shrine (recharging)', ox + sh.x * TS, dy - SC * 1.5, ready ? SHRINE_TYPES[sh.type].col : '#8a8aa0', SC * 2.6);
+  });
+  for (const w of WAYPOINTS) {
+    if (Math.abs(w.x - cam.x) > W / TS || Math.abs(w.y - cam.y) > H / TS) continue;
+    const on = G.hero.wps.includes(w.id), dy = drawSpr(on ? 'waypoint' : 'waypoint_off', w.x, w.y, ox, oy, false, 0, false, 1.3);
+    if (on) { g.fillStyle = '#4aa8ff22'; g.beginPath(); g.arc(ox + w.x * TS, oy + w.y * TS - SC * 3, TS * (0.8 + Math.sin(now / 400) * 0.1), 0, PI2); g.fill(); }
+    const nearW = G.me && Math.hypot(G.me.x - w.x, G.me.y - w.y) < 2.6;
+    label(on ? w.name : `${w.name} (walk here to unlock)`, ox + w.x * TS, dy - SC * 1.5, on ? '#8fe8ff' : '#a0a8c0', SC * 2.6);
+    if (nearW) label('[E] Travel', ox + w.x * TS, dy - SC * 5, '#ffd23f');
+  }
+  if (G.event) {
+    const ev = G.event, x = ox + ev.x * TS, y = oy + ev.y * TS;
+    g.fillStyle = `rgba(127,224,255,${0.15 + 0.1 * Math.sin(now / 200)})`; g.beginPath(); g.arc(x, y, TS * (ev.state === 'active' ? 7 : 2), 0, PI2); g.fill();
+    const dy = drawSpr('meteor', ev.x, ev.y, ox, oy, false, Math.sin(now / 250) * SC, false, 1.6);
+    label(ev.state === 'waiting' ? 'Shard Meteor: come close to start' : `Wave ${ev.wave}/${ev.waves} · ${ev.left} left`, x, dy - SC * 1.5, '#7fe0ff', SC * 3);
+  }
+
   // ground loot: beams for magic+, icons, labels
   G.hoverLoot = null;
   const showAll = keys.AltLeft || keys.AltRight;
   for (const it of G.ground) {
     const x = ox + it.x * TS, y = oy + it.y * TS;
-    if (it.r >= 1 && it.slot !== 'mat' && it.slot !== 'potion') {
+    if (it.r >= 1 && it.slot !== 'mat' && it.slot !== 'potion' && it.slot !== 'gem') {
       const grad = g.createLinearGradient(0, y - TS * 3, 0, y);
-      grad.addColorStop(0, RCOL[it.r] + '00'); grad.addColorStop(1, RCOL[it.r] + (it.r === 3 ? 'cc' : '88'));
-      g.fillStyle = grad; const bw = SC * (it.r === 3 ? 3 : 2) + Math.sin(now / 200) * SC * 0.4; g.fillRect(x - bw / 2, y - TS * 3, bw, TS * 3);
+      grad.addColorStop(0, RCOL[it.r] + '00'); grad.addColorStop(1, RCOL[it.r] + (it.r >= 3 ? 'cc' : '88'));
+      g.fillStyle = grad; const bw = SC * (it.r >= 3 ? 3 : 2) + Math.sin(now / 200) * SC * 0.4; g.fillRect(x - bw / 2, y - TS * 3, bw, TS * 3);
     }
-    const ic = itemIcon({ slot: it.slot, kind: it.kind, wt: it.kind, tier: it.tier, leg: it.leg });
+    const ic = itemIcon({ slot: it.slot, kind: it.kind, wt: it.kind, tier: it.tier, leg: it.leg, set: it.set });
     const s = Math.min(1.6, (TS * 0.9) / Math.max(ic.width, ic.height) * 1.2), iw = ic.width * s, ih = ic.height * s;
     g.drawImage(ic, Math.round(x - iw / 2), Math.round(y - ih / 2 - SC * 2), iw, ih);
     const near = G.me && Math.hypot(G.me.x - it.x, G.me.y - it.y) < 7, inReach = G.me && it === nearestLoot(2.2);
@@ -387,16 +434,26 @@ function render(now) {
 
 
   // archer rain markers
-  for (const a of G.aoes) { g.strokeStyle = '#eaffc0'; g.lineWidth = SC; g.globalAlpha = 0.5 + 0.5 * Math.sin(now / 60); g.beginPath(); g.arc(ox + a.x * TS, oy + a.y * TS, a.r * TS, 0, PI2); g.stroke(); g.globalAlpha = 1; }
+  for (const a of G.aoes) {
+    g.strokeStyle = a.col || '#eaffc0'; g.lineWidth = SC; g.globalAlpha = 0.5 + 0.5 * Math.sin(now / 60); g.beginPath(); g.arc(ox + a.x * TS, oy + a.y * TS, a.r * TS, 0, PI2); g.stroke(); g.globalAlpha = 1;
+    if (a.meteor) { // a falling rock
+      const f = a.t / a.max, mx = ox + (a.x + f * 4) * TS, my = oy + (a.y - f * 8) * TS, r = SC * 4;
+      g.fillStyle = '#ff9a4a55'; g.beginPath(); g.arc(mx + f * TS, my - f * TS, r * 1.6, 0, PI2); g.fill();
+      g.fillStyle = '#000'; g.beginPath(); g.arc(mx, my, r + SC, 0, PI2); g.fill(); g.fillStyle = '#7a3a1a'; g.beginPath(); g.arc(mx, my, r, 0, PI2); g.fill(); g.fillStyle = '#ffb05a'; g.fillRect(mx - SC, my - SC * 2, SC * 2, SC);
+    }
+  }
 
   // entities, y-sorted
   const ents = [];
   for (const e of G.enemies.values()) ents.push({ y: e.y, f: () => {
     const m = MONSTERS[e.type];
+    if (m.tgob) { g.fillStyle = `rgba(255,210,63,${0.25 + 0.15 * Math.sin(now / 90)})`; g.beginPath(); g.arc(ox + e.x * TS, oy + e.y * TS - SC * 3, TS * 0.7, 0, PI2); g.fill(); if (rnd() < 0.3) G.fx.push({ k: 'p', x: e.x + (rnd() - 0.5), y: e.y - rnd(), vx: 0, vy: -1, col: '#ffd23f', life: 0.4 }); }
+    if (e.ev) { g.fillStyle = '#7fe0ff33'; g.beginPath(); g.ellipse(ox + e.x * TS, oy + e.y * TS + SC * 2, TS * 0.5, TS * 0.22, 0, 0, PI2); g.fill(); }
     if (e.elite) { g.fillStyle = '#4f74e055'; g.beginPath(); g.ellipse(ox + e.x * TS, oy + e.y * TS + SC * 2, TS * 0.55, TS * 0.25, 0, 0, PI2); g.fill(); }
     const dy = drawSpr(e.type, e.x, e.y, ox, oy, e.face < 0, Math.abs(Math.sin(now / 180 + e.ph)) * SC, e.flash > 0, e.elite ? 1.2 : 1);
     if (!m.boss && (e.hp < 100 || e.elite)) hpBar(ox + e.x * TS, oy + e.y * TS + SC * 4, SC * 9, e.hp / 100, '#e8414b');
-    if (e.elite) label(`Champion ${m.name} ${e.lvl}`, ox + e.x * TS, dy - SC, '#8fb0ff', SC * 2.6);
+    if (e.elite) { label(`${m.name} ${e.lvl}`, ox + e.x * TS, dy - SC, '#8fb0ff', SC * 2.6); label(`${e.affName || ''} Champion`.trim(), ox + e.x * TS, dy - SC * 4, '#6f9dff', SC * 2.3); }
+    if (m.tgob) label('Treasure Goblin', ox + e.x * TS, dy - SC, '#ffd23f', SC * 3);
     if (m.boss) label(m.name, ox + e.x * TS, dy - SC, '#ff9a4a', SC * 3);
     if (e.stun) label('* *', ox + e.x * TS, dy - SC * 4, '#ffd23f');
   } });
@@ -414,6 +471,7 @@ function render(now) {
   if (G.me && !G.me.dead) ents.push({ y: G.me.y, f: () => {
     const me = G.me, dy = drawSpr(CLASSES[me.cls].id, me.x, me.y, ox, oy, me.face < 0, me.moving ? Math.abs(Math.sin(now / 90)) * SC : 0);
     label(me.name, ox + me.x * TS, dy - SC * 1.5, '#ffd23f');
+    if (G.meArr && G.meArr[13]) { g.strokeStyle = '#ffd27a'; g.lineWidth = SC; g.beginPath(); g.arc(ox + me.x * TS, oy + me.y * TS - SC * 3, TS * 1.4, now / 60, now / 60 + 4); g.stroke(); }
     if (G.meArr) hpBar(ox + me.x * TS, oy + me.y * TS + SC * 4, SC * 10, G.meArr[0] / G.meArr[1], '#7fe06a');
     if (me.buff) { g.strokeStyle = '#ff7a5a'; g.lineWidth = 2; g.beginPath(); g.arc(ox + me.x * TS, oy + me.y * TS - SC * 3, TS * 0.6, 0, PI2); g.stroke(); }
     const said = UI.bubbles.get(me.name); if (said && now - said.t < 6000) label(said.m.slice(0, 44), ox + me.x * TS, dy - SC * 5, '#fff', SC * 3);
@@ -454,6 +512,10 @@ function drawMini() {
   mg.fillStyle = '#ff4a5a'; for (const e of G.enemies.values()) { const s = MONSTERS[e.type].boss ? 6 : 2; mg.fillRect(e.x - s / 2, e.y - s / 2, s, s); }
   mg.fillStyle = '#ffd23f'; for (const it of G.ground) if (it.r >= 2) mg.fillRect(it.x - 1, it.y - 1, 2, 2);
   for (const l of LAIRS) { const alive = [...G.enemies.values()].some((e) => e.type === l.boss); mg.fillStyle = '#000'; mg.fillRect(l.x - 3, l.y - 3, 7, 7); mg.fillStyle = alive ? '#ff4a5a' : '#ff9a4a'; mg.fillRect(l.x - 2, l.y - 2, 5, 5); mg.fillStyle = '#000'; mg.fillRect(l.x - 1, l.y - 1, 1, 1); mg.fillRect(l.x + 1, l.y - 1, 1, 1); }
+  SHRINES.forEach((sh, i) => { mg.fillStyle = '#000'; mg.fillRect(sh.x - 2, sh.y - 2, 4, 4); mg.fillStyle = G.shrineReady[i] ? SHRINE_TYPES[sh.type].col : '#555'; mg.fillRect(sh.x - 1, sh.y - 1, 2, 2); });
+  for (const w of WAYPOINTS) { mg.fillStyle = '#000'; mg.fillRect(w.x - 3, w.y - 3, 6, 6); mg.fillStyle = G.hero.wps.includes(w.id) ? '#4aa8ff' : '#2a3a5a'; mg.fillRect(w.x - 2, w.y - 2, 4, 4); }
+  if (G.event) { const s = 4 + Math.sin(performance.now() / 150) * 2; mg.fillStyle = '#7fe0ff'; mg.fillRect(G.event.x - s / 2, G.event.y - 1, s, 2); mg.fillRect(G.event.x - 1, G.event.y - s / 2, 2, s); }
+  mg.fillStyle = '#ffd23f'; for (const e of G.enemies.values()) if (MONSTERS[e.type].tgob) mg.fillRect(e.x - 2, e.y - 2, 4, 4);
   mg.fillStyle = '#8fe8ff'; for (const p of G.players.values()) mg.fillRect(p.x - 2, p.y - 2, 4, 4);
   mg.fillStyle = '#7fe06a'; for (const p of G.party) mg.fillRect(p.x - 2, p.y - 2, 4, 4);
   mg.fillStyle = '#000'; mg.fillRect(G.me.x - 3, G.me.y - 3, 6, 6); mg.fillStyle = '#fff'; mg.fillRect(G.me.x - 2, G.me.y - 2, 4, 4);
@@ -468,6 +530,6 @@ function loop(now) {
   try { update(dt); render(now); } catch (err) { console.error(err); }
   requestAnimationFrame(loop);
 }
-UI.init(G, { join, skill, interact, lastHero, zoneAt: (x, y) => ZONE[biomeAt(x, y)] || '' });
+UI.init(G, { join, skill, interact, lastHero, nearWaypoint, zoneAt: (x, y) => ZONE[biomeAt(x, y)] || '' });
 connectOnline();
 requestAnimationFrame(loop);

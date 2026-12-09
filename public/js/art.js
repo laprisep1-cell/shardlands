@@ -24,6 +24,13 @@ const ART = {
   warchief: ['..M..........M..', '..MM........MM..', '...MMMMMMMMMM...', '..NNMMMMMMMMNN..', '.NNNNNNNNNNNNNN.', 'NNNRRNNNNNNRRNNN', '.NNNNNNNNNNNNNN.', '..NNNWNWWNWNNN..', '...NNNNNNNNNN...', '.LLLLLLLLLLLLLL.', 'LLLYLLLLLLLLYLLL', 'LLLLLLLLLLLLLLLL', 'NN.LLLLLLLLLL.NN', 'N..LLLLLLLLLL..N', '...LLL....LLL...', '..BBB......BBB..'],
   treant: ['...TTTTTTTTTT...', '..TTtTTTTTTtTT..', '.TTTTTTTTTTTTTT.', 'TTtTTTTTTTTTTtTT', 'TTTTTTTTTTTTTTTT', '.TTTDDDDDDDDTTT.', '...DDYDDDDYDDD..', '...DDDDDDDDDDD..', '...DDDKKKKDDDD..', '..DDDDDDDDDDDD..', '.DDDDDDDDDDDDDD.', 'DD.DDDDDDDDDD.DD', 'D..DDDDDDDDDD..D', '...DDD....DDD...', '..DDDD....DDDD..', '.DD..D....D..DD.'],
   lich: ['....Y..YY..Y....', '....YYYYYYYY....', '...WWWWWWWWWW...', '..WWWWWWWWWWWW..', '..WWKKWWWWKKWW..', '..WWKbWWWWKbWW..', '..WWWWWKKWWWWW..', '...WWKWKWKWW....', '....WWWWWWWW....', '..PPPPPPPPPPPP..', '.PPPPPpPPpPPPPP.', 'PPPPPPPPPPPPPPPP', 'W.PPPPPPPPPPPP.W', '..PPPPPPPPPPPP..', '..PPPPPPPPPPPP..', '.PPPP.PPPP.PPPP.'],
+  boar: ['..DDDD..', '.DDDDDD.', 'DDYDDYDD', 'DDDLLDDD', 'WDLKKLDW', '.DDDDDD.', '.DD..DD.'],
+  harpy: ['v......v', 'vv.SS.vv', 'vvvSSvvv', '.vSESEv.', '..SSSS..', '..vvvv..', '..Y..Y..'],
+  imp: ['R......R', 'RR.RR.RR', '.RRRRRR.', '.RYRRYR.', '..RWWR..', '.RRRRRR.', 'R.RRRR.R', '..R..R..'],
+  tgoblin: ['N.NNNN..', '.NNNNNN.', '.NYNNYN.', '..NWWN.Y', '..LLLLYY', '..LLLYYY', '.NLLLYYY', '..B..YY.'],
+  waypoint: ['..MMMM..', '.MbbbbM.', 'MbMbbMbM', 'MbbbbbbM', 'MbMbbMbM', '.MbbbbM.', '..MMMM..'],
+  waypoint_off: ['..HHHH..', '.HKKKKH.', 'HKHKKHKH', 'HKKKKKKH', 'HKHKKHKH', '.HKKKKH.', '..HHHH..'],
+  meteor: ['....b.....', '...bFb....', '...bFbb...', '..bFFbb...', '..bbFFbb..', '.bbbFFbbb.', '.bbbbFbbb.', 'bbbbbbbbbb', 'HHHHHHHHHH'],
   merchant: ['..YYYY..', '.YYYYYY.', '..SESE..', '..SSSS..', '.LLLLLL.', 'LLGGGGLL', '.LLLLLL.', '..B..B..'],
   smith: ['..DDDD..', '.DDDDDD.', '.DSESED.', '..SSSS..', '.KSSSSK.', '.KKKKKK.', '.KKKKKK.', '..B..B..'],
   stash: ['........', '.DDDDDD.', 'DYDDDDYD', 'DDDDDDDD', 'YYYKYYYY', 'DDDDDDDD', 'DYDDDDYD', '.DDDDDD.'],
@@ -47,6 +54,11 @@ function mk(rows) {
 }
 export const SPR = {};
 for (const k in ART) SPR[k] = mk(ART[k]);
+// Shrines: a stone pillar holding a glowing orb in the shrine's colour; grey once used
+const SHRINE_ROWS = ['...oo...', '..oOOo..', '...oo...', '..MMMM..', '...MM...', '...MM...', '..MMMM..', '.MMMMMM.'];
+const SHRINE_COL = { power: ['#ff5a3a', '#ffb09a'], swift: ['#7fe0ff', '#e0fbff'], fortune: ['#ffd23f', '#fff2b0'], wisdom: ['#c58cff', '#ecdcff'], guard: ['#7fe06a', '#d8ffcc'], off: ['#4a4a5a', '#6a6a7a'] };
+function mkPal(rows, extra) { const save = { ...PAL }; Object.assign(PAL, extra); const c = mk(rows); for (const k in extra) PAL[k] = save[k]; return c; }
+for (const k in SHRINE_COL) SPR['shrine_' + k] = mkPal(SHRINE_ROWS, { O: SHRINE_COL[k][0], o: SHRINE_COL[k][1] });
 
 // ---------- world map (pre-rendered, 8px per tile) ----------
 const COLS = { 0: [0x2b5c9c, 0x4a86cc, 0x24508a], 1: [0xe6cc8a, 0xd6b66e, 0xf3e0a8], 2: [0x5c9e3f, 0x4c8a34, 0x74b850], 3: [0x3a7337, 0x2e612d, 0x478743], 4: [0x4a4559, 0x3b3648, 0x5b566c], 5: [0x2a2132, 0x342840, 0x8a2b3a], 8: [0x9a6a3d, 0x7d532d, 0xab7a4a] };
@@ -101,8 +113,13 @@ const LEG = {
   greed: { m: ['#a07a10', '#ffd23f', '#fff6c0'], g: '#ff8a2a' },
   vamp: { m: ['#6a0f1f', '#c4223a', '#ff8a9a'], g: '#ff2a4a' },
 };
+const SETP = {
+  oak: { m: ['#3d5a2a', '#6f9a4a', '#c8e6a0'], g: '#b6ff6a', c: ['#3a5a2a', '#5f8a3a'], l: ['#4a3a22', '#6b5a32'], w: ['#4a3a22', '#6b5a32'] },
+  storm: { m: ['#2a3a7a', '#5a7ae0', '#c8d8ff'], g: '#7fe0ff', c: ['#2a2a6a', '#4a5ab0'], l: ['#2a2a5a', '#3a4a8a'], w: ['#2a2a5a', '#4a5ab0'] },
+  shadow: { m: ['#1f1a2a', '#4a3a5a', '#9a7ac0'], g: '#c58cff', c: ['#1a1426', '#3a2a4a'], l: ['#1a1426', '#3a2a4a'], w: ['#1a1426', '#3a2a4a'] },
+};
 function palette(it) {
-  const t = Math.max(0, Math.min(3, it.tier | 0)), L = it.leg && LEG[it.leg];
+  const t = Math.max(0, Math.min(3, it.tier | 0)), L = (it.leg && LEG[it.leg]) || (it.set && SETP[it.set]);
   return {
     m: (L && L.m) || METAL[t], w: (L && L.w) || WOOD[t], g: (L && L.g) || GEM[t],
     c: (L && L.c) || CLOTH[t], l: (L && L.l) || LEATHER[t], t, leg: !!L,
@@ -232,6 +249,13 @@ function boot(P, col, tall) {
   P.rect(6, tall ? 2 : 6, 9, tall ? 14 : 10, col[1]); P.rect(6, tall ? 2 : 6, 1, tall ? 14 : 10, col[0]);
   P.rect(6, 15, 14, 5, col[1]); P.disk(19, 17, 2, col[1]); P.rect(6, 20, 15, 2, '#2a1f18');
 }
+const GEMC = { ruby: ['#8a0f1f', '#e0313f', '#ff9aa4'], sapphire: ['#1a2f8a', '#3f6fe0', '#a8c8ff'], emerald: ['#0f6a2a', '#2fbf5a', '#a8ffc0'], topaz: ['#a06a00', '#ffb020', '#fff0a8'], amethyst: ['#4a1a7a', '#a04ae0', '#e0b8ff'], diamond: ['#8aa0b8', '#e8f4ff', '#ffffff'] };
+function gemRecipe(P, gem, tier) {
+  const [d, m, l] = GEMC[gem], r = tier + 1;
+  for (let y = -r; y <= r; y++) { const w = r - Math.abs(y); P.rect(6 - w, 6 + y, w * 2 + 1, 1, y < 0 ? m : d); }
+  P.px(6, 6 - r + 1, l); P.px(5, 6 - r + 2, l);
+  if (tier === 3) { P.px(1, 2, '#fff'); P.px(10, 9, '#fff'); }
+}
 function flask(P, liquid, hi) { P.rect(5, 1, 2, 2, '#8a5a33'); P.rect(5, 3, 2, 2, '#cfe3f0'); P.disk(6, 7, 4, '#cfe3f0'); P.disk(6, 8, 3, liquid); P.px(4, 6, hi); P.px(5, 6, '#fff'); }
 
 const iconCache = new Map();
@@ -243,13 +267,14 @@ function iconSize(it) {
 }
 // Returns a canvas for the item's icon (cached by look)
 export function itemIcon(it) {
-  const recipe = it.slot === 'potion' || it.slot === 'mat' ? it.kind : it.wt;
-  const key = `${recipe}|${it.tier | 0}|${it.leg || ''}`;
+  const recipe = it.slot === 'potion' || it.slot === 'mat' || it.slot === 'gem' ? it.kind : it.wt;
+  const key = `${recipe}|${it.tier | 0}|${it.leg || ''}|${it.set || ''}`;
   let c = iconCache.get(key);
   if (c) return c;
   const [w, h] = iconSize(it);
   c = document.createElement('canvas'); c.width = w * U; c.height = h * U;
-  const fn = RECIPES[recipe] || RECIPES.dust;
+  const gm = /^(ruby|sapphire|emerald|topaz|amethyst|diamond)([123])$/.exec(recipe || '');
+  const fn = gm ? (P) => gemRecipe(P, gm[1], +gm[2]) : RECIPES[recipe] || RECIPES.dust;
   fn(painter(c.getContext('2d')), palette(it));
   outline(c);
   iconCache.set(key, c);
@@ -271,6 +296,9 @@ export function hudIcon(kind) {
   if (kind === 'party') { P.disk(4, 4, 2, '#f2c79b'); P.disk(8, 4, 2, '#f2c79b'); P.rect(1, 7, 6, 4, '#3f86e8'); P.rect(6, 7, 5, 4, '#3f9e48'); }
   if (kind === 'gear') { P.ring(6, 6, 3, '#d8e4ef', 2); for (const [x, y] of [[6, 1], [6, 11], [1, 6], [11, 6], [2, 2], [10, 2], [2, 10], [10, 10]]) P.px(x, y, '#d8e4ef'); P.px(6, 6, '#1f2a5a'); }
   if (kind === 'help') { P.rect(4, 2, 4, 1, '#ffd23f'); P.px(3, 3, '#ffd23f'); P.px(8, 3, '#ffd23f'); P.px(8, 4, '#ffd23f'); P.px(7, 5, '#ffd23f'); P.px(6, 6, '#ffd23f'); P.px(6, 7, '#ffd23f'); P.px(6, 9, '#ffd23f'); P.px(6, 10, '#ffd23f'); }
+  if (kind === 'char') { P.disk(6, 3, 2, '#f2c79b'); P.rect(3, 6, 7, 5, '#c58cff'); P.px(6, 8, '#ffd23f'); }
+  if (kind === 'scroll') { P.rect(2, 2, 8, 8, '#efe6cf'); P.rect(2, 2, 8, 1, '#b08a4a'); P.rect(2, 9, 8, 1, '#b08a4a'); for (let y = 4; y < 8; y += 2) P.rect(3, y, 6, 1, '#8a6a3a'); }
+  if (kind === 'wp') { P.ring(6, 6, 4, '#b9c2d0', 2); P.disk(6, 6, 2, '#4aa8ff'); }
   if (kind === 'lock') { P.ring(6, 4, 2, '#d8e4ef', 1); P.rect(3, 6, 7, 5, '#d8e4ef'); P.px(6, 8, '#1f2a5a'); }
   return outline(c).toDataURL();
 }

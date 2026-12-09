@@ -33,7 +33,7 @@ const server = http.createServer((req, res) => {
 });
 
 const store = new Store(DATA);
-const game = new Game(store);
+const game = new Game(store, { eventDelay: Number(process.env.EVENT_DELAY) || 0 });
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
 
 wss.on('connection', (ws) => {

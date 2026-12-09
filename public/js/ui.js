@@ -1,15 +1,16 @@
 // HUD, windows, grid inventory with drag and drop, tooltips with comparisons, menus.
 import {
   CLASSES, WEAPONS, GEAR, weaponsFor, affixText, BASE_LABEL, RARITY, itemSize, heroStats, primaryShots, slotsFor,
-  EQ_SLOTS, STACKS, FORGE, SALVAGE, isStack, SKILL2_LVL, armorReduce,
+  EQ_SLOTS, STACKS, FORGE, SALVAGE, isStack, SKILL2_LVL, SKILL3_LVL, armorReduce, RARITY_COL, SELL_MULT, ATTRS, pointsLeft, respecCost,
+  GEMS, gemText, combineCost, unsocketCost, SETS, SHRINE_TYPES, GAMBLE_SLOTS, gamblePrice,
 } from '../shared/content.js';
-import { NPCS, NPC_RANGE } from '../shared/world.js';
+import { NPCS, NPC_RANGE, WAYPOINTS } from '../shared/world.js';
 import { SPR, itemIcon, iconURL, hudIcon } from './art.js';
 import { sfx, settings, saveSettings } from './audio.js';
 import { MONSTERS } from '../shared/content.js';
 
 const $ = (id) => document.getElementById(id);
-const RCOL = ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'];
+const RCOL = RARITY_COL;
 const SLOT_NAME = { weapon: 'Weapon', helm: 'Helm', armor: 'Armor', gloves: 'Gloves', boots: 'Boots', belt: 'Belt', amulet: 'Amulet', ring: 'Ring' };
 const FAMILY_NAME = { staff: 'Staff', wand: 'Wand', orb: 'Orb', bow: 'Bow', crossbow: 'Crossbow', knives: 'Throwing Knives', sword: 'Sword', axe: 'Axe', hammer: 'Hammer', robe: 'Robe', leathers: 'Leathers', plate: 'Plate', hood: 'Hood', circlet: 'Circlet', greathelm: 'Helm', wraps: 'Wraps', gauntlets: 'Gauntlets', bracers: 'Bracers', sandals: 'Sandals', lboots: 'Boots', greaves: 'Greaves', sash: 'Sash', belt: 'Belt', girdle: 'Girdle', charm: 'Charm', pendant: 'Pendant', talisman: 'Talisman', band: 'Band', signet: 'Signet', gemring: 'Gem Ring' };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,7 +39,12 @@ export function init(game, fns) {
   $('b-inv').onclick = () => toggle('w-inv'); $('b-help').onclick = () => toggle('w-help');
   $('sort-inv').onclick = () => G.send({ t: 'sort', where: 'inv' }); $('sort-stash').onclick = () => G.send({ t: 'sort', where: 'stash' });
   for (const b of document.querySelectorAll('[data-buy]')) b.onclick = () => G.send({ t: 'buy', k: b.dataset.buy, n: +b.dataset.n });
-  $('sk1').onclick = () => api.skill(1); $('sk2').onclick = () => api.skill(2);
+  $('sk1').onclick = () => api.skill(1); $('sk2').onclick = () => api.skill(2); $('sk5').onclick = () => api.skill(3);
+  $('b-char').onclick = () => toggle('w-char'); $('b-bounty').onclick = () => toggle('w-bounty');
+  $('b-respec').onclick = async () => { if (await dialog('Reset attributes?', `Refund all attribute points for ${respecCost(G.meArr ? G.meArr[6] : 1)} gold?`, 'Yes', 'No')) G.send({ t: 'respec' }); };
+  $('b-unsocket').onclick = () => forgeId && G.send({ t: 'unsocket', id: forgeId });
+  $('gamble').innerHTML = GAMBLE_SLOTS.map((sl) => `<button class="gbtn" data-g="${sl}"><img alt="" src="${iconURL({ slot: sl, wt: { weapon: 'sword', armor: 'plate', helm: 'greathelm', gloves: 'gauntlets', boots: 'lboots', belt: 'belt', amulet: 'pendant', ring: 'band' }[sl], tier: 1 })}"><span>${sl}</span><span class="gp"></span></button>`).join('');
+  for (const b of document.querySelectorAll('[data-g]')) b.onclick = () => G.send({ t: 'gamble', slot: b.dataset.g });
   $('sk3').onclick = () => G.send({ t: 'pot', k: 'hp' }); $('sk4').onclick = () => G.send({ t: 'pot', k: 'mp' });
   $('sk0').onclick = () => { G.auto = !G.auto; toast(`Auto-attack ${G.auto ? 'on' : 'off'}`); };
   $('b-reforge').onclick = () => forgeId && G.send({ t: 'reforge', id: forgeId });
@@ -92,6 +98,8 @@ export function enterGame(hero) {
   const sk = [[{ slot: 'weapon', wt: 'orb', tier: 3 }, { slot: 'mat', kind: 'arcane' }], [{ slot: 'weapon', wt: 'knives', tier: 1 }, { slot: 'weapon', wt: 'bow', tier: 3 }], [{ slot: 'weapon', wt: 'hammer', tier: 1 }, { slot: 'helm', wt: 'greathelm', tier: 3 }]][hero.cls];
   $('sk1').querySelector('img').src = iconURL(sk[0]); $('sk1').title = `${k.s1.name}: ${k.s1.desc} (${k.s1.cost} MP)`;
   $('sk2').querySelector('img').src = iconURL(sk[1]); $('sk2').title = `${k.s2.name}: ${k.s2.desc} (${k.s2.cost} MP, level ${SKILL2_LVL})`;
+  const s3 = [{ slot: 'mat', kind: 'ember' }, { slot: 'weapon', wt: 'crossbow', tier: 3 }, { slot: 'weapon', wt: 'axe', tier: 3 }][hero.cls];
+  $('sk5').querySelector('img').src = iconURL(s3); $('sk5').title = `${k.s3.name}: ${k.s3.desc} (${k.s3.cost} MP, level ${SKILL3_LVL})`;
   addChat('', `Welcome to Shardlands, ${hero.name}. Head north out of camp to hunt.`, false, true);
 }
 
@@ -119,8 +127,8 @@ export function dialog(title, text, yes = 'Yes', no = 'No') {
 export function closeDialog() { $('dialog').hidden = true; dlgResolve = null; }
 
 // ---------- windows ----------
-const WINS = ['w-inv', 'w-stash', 'w-shop', 'w-forge', 'w-help', 'w-players', 'w-settings'];
-export function open(id) { $(id).hidden = false; if (id === 'w-players') setTimeout(renderPlayers); if (id === 'w-stash' || id === 'w-shop' || id === 'w-forge') $('w-inv').hidden = false; renderInventory(); }
+const WINS = ['w-inv', 'w-stash', 'w-shop', 'w-forge', 'w-help', 'w-players', 'w-settings', 'w-char', 'w-bounty', 'w-wp'];
+export function open(id) { $(id).hidden = false; if (['w-char', 'w-bounty', 'w-wp', 'w-shop'].includes(id)) setTimeout(renderPanels); if (id === 'w-players') setTimeout(renderPlayers); if (id === 'w-stash' || id === 'w-shop' || id === 'w-forge') $('w-inv').hidden = false; renderInventory(); }
 export function close(id) { $(id).hidden = true; if (id === 'w-forge') { forgeId = 0; } hideTip(); }
 export function toggle(id) { if ($(id).hidden) open(id); else close(id); }
 export function closeAll() { for (const w of WINS) close(w); }
@@ -133,7 +141,7 @@ export function openNpc(k) {
 // ---------- per-frame / HUD ----------
 export function tick(dt) {
   hudT -= dt; if (hudT > 0 || !G.meArr) return; hudT = 0.1;
-  const [hp, mhp, mp, mmp, xp, need, lvl, gold, cd1, cd2] = G.meArr;
+  const [hp, mhp, mp, mmp, xp, need, lvl, gold, cd1, cd2, , cd3, pts] = G.meArr;
   const bar = (k, v, m, t) => { $('b' + k).style.width = `${Math.max(0, Math.min(100, (v / m) * 100))}%`; $('t' + k).textContent = t; };
   bar('hp', hp, mhp, `${Math.max(0, hp)}/${mhp}`); bar('mp', mp, mmp, `${mp}/${mmp}`); bar('xp', xp, need || 1, lvl >= 30 ? 'MAX' : `${xp}/${need}`);
   $('plvl').textContent = lvl; $('pgold').textContent = gold; $('igold').textContent = gold;
@@ -144,6 +152,21 @@ export function tick(dt) {
   $('sk2').querySelector('.cd').style.transform = `scaleY(${Math.min(1, cd2 / (k.s2.cd * echo))})`;
   $('sk1').classList.toggle('nomana', mp < k.s1.cost * focus); $('sk2').classList.toggle('nomana', mp < k.s2.cost * focus);
   $('sk2').classList.toggle('locked', lvl < SKILL2_LVL);
+  $('sk5').querySelector('.cd').style.transform = `scaleY(${Math.min(1, cd3 / (k.s3.cd * echo))})`;
+  $('sk5').classList.toggle('nomana', mp < k.s3.cost * focus); $('sk5').classList.toggle('locked', lvl < SKILL3_LVL);
+  $('b-char').classList.toggle('alert', pts > 0); $('b-char').title = pts > 0 ? `${pts} attribute points to spend` : 'Character';
+  // buffs
+  $('buffs').innerHTML = G.buffs.map(([b, t]) => `<div class="buff" style="background:${SHRINE_TYPES[b].col}" title="${SHRINE_TYPES[b].name}: ${SHRINE_TYPES[b].desc}">${b.slice(0, 3).toUpperCase()}<small>${t}s</small></div>`).join('');
+  // meteor event tracker
+  const ev = G.event; $('evtrack').hidden = !ev || ($('bossbar').hidden === false);
+  if (ev) {
+    const d = Math.round(Math.hypot(ev.x - G.me.x, ev.y - G.me.y));
+    $('evtitle').textContent = `Shard Meteor · ${ev.zone}`;
+    $('evtext').textContent = ev.state === 'waiting' ? `${d} tiles away · get close to start (${ev.t}s)` : `Wave ${ev.wave} of ${ev.waves}: ${ev.left} monsters left`;
+    $('evbar').style.width = `${ev.state === 'waiting' ? 0 : ((ev.wave - 1) / ev.waves) * 100 + (ev.left ? 0 : 100 / ev.waves)}%`;
+  }
+  if (!$('w-wp').hidden && !api.nearWaypoint() && Math.hypot(G.me.x - WAYPOINTS[0].x, G.me.y - WAYPOINTS[0].y) > 8) close('w-wp');
+  if (!$('w-shop').hidden) for (const b of document.querySelectorAll('[data-g]')) { const pr = gamblePrice(b.dataset.g, lvl); b.querySelector('.gp').textContent = `${pr}g`; b.disabled = gold < pr; }
   $('zone').textContent = api.zoneAt(G.me.x, G.me.y);
   $('online').textContent = `${G.players.size + 1} online`;
   const boss = [...G.enemies.values()].filter((e) => MONSTERS[e.type].boss).sort((a, b) => Math.hypot(a.x - G.me.x, a.y - G.me.y) - Math.hypot(b.x - G.me.x, b.y - G.me.y))[0];
@@ -175,7 +198,7 @@ function renderGrid(el, c) {
     d.className = `item${!isStack(it) && it.rarity ? ' rb' + it.rarity : ''}`;
     d.dataset.id = it.id;
     Object.assign(d.style, { left: `${it.gx * cs}px`, top: `${it.gy * cs}px`, width: `${w * cs}px`, height: `${h * cs}px` });
-    d.innerHTML = `<img src="${iconURL(it)}" alt="">${isStack(it) ? `<em>${it.n}</em>` : ''}`;
+    d.innerHTML = `<img src="${iconURL(it)}" alt="">${isStack(it) ? `<em>${it.n}</em>` : ''}${it.sockets ? `<span class="sock">${Array.from({ length: it.sockets }, (_, i) => `<i style="${it.gems && it.gems[i] ? `background:${GEMS[STACKS[it.gems[i]].gem].col}` : ''}"></i>`).join('')}</span>` : ''}`;
     el.append(d);
   }
 }
@@ -193,6 +216,7 @@ export function renderInventory() {
   if (G.eq.weapon) $('sk0').querySelector('img').src = iconURL(G.eq.weapon);
   renderStats();
   if (!$('w-forge').hidden) renderForge();
+  renderPanels();
 }
 function dps(st, cls) {
   const shots = primaryShots(cls, st.weaponLeg, st.wt);
@@ -205,7 +229,7 @@ function renderStats() {
   const rows = [
     ['Damage/sec', Math.round(dps(st, G.me.cls))], ['Hit', `${Math.round(st.dmgMin * st.lvlMult)}-${Math.round(st.dmgMax * st.lvlMult)}`], ['Attacks/sec', st.rof.toFixed(1)],
     ['Life', st.mhp], ['Mana', st.mmp], ['Armor', `${Math.round(st.def)} (${Math.round(armorReduce(st.def, lvl) * 100)}%)`],
-    ['Crit', `${st.crit}%`], ['Move', `+${Math.round(st.ms)}%`], ['Life on hit', st.loh], ['Mana/sec', st.mpr], ['Bonus XP', `${st.xp}%`],
+    ['Crit', `${st.crit}%`], ['Move', `+${Math.round(st.ms)}%`], ['Life on hit', st.loh], ['Mana/sec', st.mpr], ['Bonus XP', `${st.xp}%`], ['Magic find', `${st.mf}%`], ['Gold find', `${st.gf}%`],
   ];
   $('stats').innerHTML = rows.map(([a, b]) => `<div><span>${a}</span><b>${esc(b)}</b></div>`).join('');
 }
@@ -215,14 +239,14 @@ const tip = $('tooltip');
 function hideTip() { tip.hidden = true; }
 function statsWith(slot, it) {
   const eq = { ...G.eq }; if (it) eq[slot] = it; else delete eq[slot];
-  return heroStats({ cls: G.me.cls, lvl: G.meArr ? G.meArr[6] : 1, eq });
+  return heroStats({ cls: G.me.cls, lvl: G.meArr ? G.meArr[6] : 1, eq, attr: G.hero.attr });
 }
 function tipHTML(it, where) {
   const L = [];
   if (isStack(it)) {
     const S = STACKS[it.kind];
-    L.push(`<h4 style="color:${it.slot === 'mat' ? RCOL[S.rarity] : '#fff'}">${esc(it.name)}</h4><div class="sub">${it.slot === 'mat' ? 'Crafting material' : 'Potion'} · ${it.n} / ${S.max}</div><div>${esc(S.desc)}</div>`);
-    L.push(`<div class="keys">${it.slot === 'potion' ? 'Right-click: drink · ' : ''}Drag onto a matching stack to merge</div>`);
+    L.push(`<h4 style="color:${it.slot === 'gem' ? GEMS[S.gem].col : it.slot === 'mat' ? RCOL[S.rarity] : '#fff'}">${esc(it.name)}</h4><div class="sub">${it.slot === 'mat' ? 'Crafting material' : it.slot === 'gem' ? 'Gem' : 'Potion'} · ${it.n} / ${S.max}</div><div>${esc(S.desc)}</div>`);
+    L.push(`<div class="keys">${it.slot === 'potion' ? 'Right-click: drink · ' : it.slot === 'gem' ? 'Drag onto socketed gear to socket · ' : ''}Drag onto a matching stack to merge</div>`);
     return L.join('');
   }
   const fam = FAMILY_NAME[it.wt] || SLOT_NAME[it.slot];
@@ -238,15 +262,22 @@ function tipHTML(it, where) {
   }
   for (const k in it.aff) L.push(`<div class="aff">${affixText(k, it.aff[k])}</div>`);
   if (it.leg) L.push(`<div class="leg">★ ${esc(it.legDesc)}</div>`);
+  if (it.sockets) for (let i = 0; i < it.sockets; i++) L.push(it.gems && it.gems[i] ? `<div class="gem">◆ ${esc(gemText(it.gems[i]))}</div>` : '<div class="sub">◇ Empty socket</div>');
+  if (it.set) {
+    const S = SETS[it.set], have = Object.values(G.eq).filter((o) => o && o.set === it.set).length;
+    L.push(`<hr><div class="set">${esc(S.name)} (${have}/4)</div>`);
+    for (const sl in S.names) L.push(`<div class="${Object.values(G.eq).some((o) => o && o.set === it.set && o.slot === sl) ? 'set' : 'setoff'}">· ${esc(S.names[sl])}</div>`);
+    for (const n of [2, 4]) L.push(`<div class="${have >= n ? 'set' : 'setoff'}">(${n}) ${esc(S.bonus[n].desc)}</div>`);
+  }
   // comparison against what you are wearing
   if (where !== 'eq' && (it.slot !== 'weapon' || it.cls === G.me.cls)) {
     const slots = slotsFor(it.slot), slot = slots.find((s) => !G.eq[s]) || slots[0], cur = G.eq[slot];
-    const a = heroStats({ cls: G.me.cls, lvl: G.meArr ? G.meArr[6] : 1, eq: G.eq }), b = statsWith(slot, it);
+    const a = heroStats({ cls: G.me.cls, lvl: G.meArr ? G.meArr[6] : 1, eq: G.eq, attr: G.hero.attr }), b = statsWith(slot, it);
     const diffs = [['Damage/sec', dps(b, G.me.cls) - dps(a, G.me.cls)], ['Life', b.mhp - a.mhp], ['Mana', b.mmp - a.mmp], ['Armor', b.def - a.def], ['Move %', b.ms - a.ms], ['Crit %', b.crit - a.crit], ['Attacks/sec', b.rof - a.rof]]
       .filter(([, d]) => Math.abs(d) >= 0.05).map(([n, d]) => `<div class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲ +' : '▼ '}${Math.abs(d) < 10 && n === 'Attacks/sec' ? d.toFixed(1) : Math.round(d)} ${n}</div>`);
     L.push(`<hr><div class="cmp">${cur ? `Compared to <span style="color:${RCOL[cur.rarity]}">${esc(cur.name)}</span>` : 'Slot is empty'}</div>${diffs.join('') || '<div class="cmp">No change</div>'}`);
   }
-  if (!$('w-shop').hidden && where === 'inv') L.push(`<div class="keys">Sells for ${Math.round((5 + it.ilvl * 2) * [1, 3, 8, 20][it.rarity])} gold</div>`);
+  if (!$('w-shop').hidden && where === 'inv') L.push(`<div class="keys">Sells for ${Math.round((5 + it.ilvl * 2) * SELL_MULT[it.rarity])} gold</div>`);
   L.push(`<div class="keys">${where === 'eq' ? 'Right-click: unequip' : 'Right-click: equip · Shift+right-click: salvage'}</div>`);
   return L.join('');
 }
@@ -266,6 +297,11 @@ const preview = document.createElement('div'); preview.id = 'preview';
 function overlapsAt(it, x, y, o) { const [w, h] = itemSize(it), [ow, oh] = itemSize(o); return x < o.gx + ow && x + w > o.gx && y < o.gy + oh && y + h > o.gy; }
 function dropTarget(e, drag) {
   const el = document.elementFromPoint(e.clientX, e.clientY); if (!el) return null;
+  const target = el.closest('[data-id]');
+  if (drag.it.slot === 'gem' && target && +target.dataset.id !== drag.it.id && (target.classList.contains('item') || target.closest('#doll'))) {
+    const t = findItem(+target.dataset.id);
+    if (t && !isStack(t)) return { kind: 'socket', el: target, id: t.id, ok: t.sockets > (t.gems || []).length };
+  }
   const grid = el.closest('.grid'), eq = el.closest('#doll .eq'), forge = el.closest('#forgeslot');
   if (grid) {
     const c = grid.dataset.c === 'inv' ? G.inv : G.stash, r = grid.getBoundingClientRect(), cs = cell();
@@ -312,6 +348,7 @@ function initDrag() {
       Object.assign(preview.style, { left: `${Math.max(0, t.x) * cs}px`, top: `${Math.max(0, t.y) * cs}px`, width: `${drag.w * cs}px`, height: `${drag.h * cs}px` });
       t.el.append(preview);
     }
+    if (t.kind === 'socket') t.el.classList.add(t.ok ? 'drop-ok' : 'drop-bad');
     if (t.kind === 'eq') { const ok = slotsFor(drag.it.slot).includes(t.slot) && (drag.it.slot !== 'weapon' || drag.it.cls === G.me.cls); t.el.classList.add(ok ? 'drop-ok' : 'drop-bad'); }
   });
   document.addEventListener('pointerup', async (e) => {
@@ -328,6 +365,7 @@ function initDrag() {
       return;
     }
     const t = dropTarget(e, d); if (!t) return;
+    if (t.kind === 'socket') return G.send({ t: 'socket', gem: it.id, item: t.id });
     if (t.kind === 'grid') G.send({ t: 'mv', id: it.id, to: t.to, x: t.x, y: t.y });
     if (t.kind === 'eq') G.send({ t: 'mv', id: it.id, to: 'eq', slot: t.slot });
     if (t.kind === 'forge') { if (isStack(it)) return toast('Only gear can be forged'); if (where === 'stash') return toast('Take it out of the stash first'); forgeId = it.id; renderForge(); }
@@ -364,19 +402,51 @@ function renderForge() {
   if (!it || isStack(it) || G.stash.items.includes(it)) {
     forgeId = 0; slot.className = 'eq'; slot.querySelector('span').hidden = false;
     info.innerHTML = '<p class="hint">Drag an item from your backpack or doll into the slot.</p>';
-    $('b-reforge').disabled = true; $('b-salvage').disabled = true; $('b-reforge').textContent = 'Reforge'; return;
+    $('b-reforge').disabled = true; $('b-salvage').disabled = true; $('b-reforge').textContent = 'Reforge'; $('b-unsocket').hidden = true; renderGems(); return;
   }
   slot.className = `eq${it.rarity ? ' rb' + it.rarity : ''}`; slot.querySelector('span').hidden = true;
   const img = document.createElement('img'); img.src = iconURL(it); img.alt = ''; slot.append(img); slot.dataset.id = it.id;
   const rec = FORGE[it.rarity], have = G.inv.items.reduce((n, o) => n + (o.kind === rec.mat ? o.n : 0), 0), gold = rec.gold(it.ilvl), myGold = G.meArr ? G.meArr[7] : 0;
   const [sm, lo, hi] = SALVAGE[it.rarity];
-  info.innerHTML = `<p style="color:${['#4b4b4b', '#3d6be0', '#9a7800', '#c85a08'][it.rarity]}"><b>${esc(it.name)}</b></p>
+  $('b-unsocket').hidden = !(it.gems && it.gems.length); $('b-unsocket').textContent = `Unsocket (${unsocketCost * (it.gems ? it.gems.length : 0)}g)`;
+  info.innerHTML = `<p style="color:${['#4b4b4b', '#3d6be0', '#9a7800', '#c85a08', '#1f9a4a'][it.rarity]}"><b>${esc(it.name)}</b></p>
     <p>${rec.verb} cost: <b>${rec.n} ${STACKS[rec.mat].name}</b> (you have ${have}) + <b>${gold} gold</b></p>
     <p class="hint">${it.rarity === 0 ? 'Turns it Magic with fresh affixes.' : 'Rerolls base stats and affixes, keeps rarity' + (it.rarity === 3 ? ' and the legendary power.' : '.')}</p>
     <p class="hint">Salvage gives ${lo === hi ? lo : lo + '-' + hi} ${STACKS[sm].name}.</p>`;
   $('b-reforge').textContent = rec.verb;
   $('b-reforge').disabled = have < rec.n || myGold < gold || G.eq.weapon === it && false;
   $('b-salvage').disabled = Object.values(G.eq).includes(it);
+  renderGems();
+}
+function renderGems() {
+  const box = $('gemlist'), counts = {};
+  for (const o of G.inv.items) if (o.slot === 'gem') counts[o.kind] = (counts[o.kind] || 0) + o.n;
+  const rows = Object.keys(counts).filter((k) => STACKS[k].tier < 3).sort();
+  box.innerHTML = rows.length ? rows.map((k) => `<div class="gemrow"><img alt="" src="${iconURL({ slot: 'gem', kind: k })}"><span>${STACKS[k].name} ×${counts[k]}</span><button class="btn small" data-comb="${k}" ${counts[k] < 3 ? 'disabled' : ''}>3 → 1 (${combineCost(STACKS[k].tier)}g)</button></div>`).join('') : '<p class="hint">Bring 3 matching gems to combine them into a better one.</p>';
+  for (const b of box.querySelectorAll('[data-comb]')) b.onclick = () => G.send({ t: 'combine', kind: b.dataset.comb });
+  $('b-respec').textContent = `Reset attributes (${respecCost(G.meArr ? G.meArr[6] : 1)}g)`;
+}
+
+// ---------- character, bounties, waypoints ----------
+export function renderPanels() {
+  if (!G.meArr || !G.st) return;
+  if (!$('w-char').hidden) {
+    const pts = pointsLeft({ lvl: G.meArr[6], attr: G.hero.attr });
+    $('charpts').textContent = pts ? `${pts} point${pts > 1 ? 's' : ''} to spend` : 'No points to spend (you get 3 each level)';
+    $('attrs').innerHTML = Object.entries(ATTRS).map(([k, a]) => `<div class="attr"><div><b>${a.name}</b><small>${a.desc}</small></div><em>${G.hero.attr[k] || 0}</em><button class="btn small" data-attr="${k}" ${pts ? '' : 'disabled'} aria-label="Add a point to ${a.name}">+</button></div>`).join('');
+    for (const b of $('attrs').querySelectorAll('[data-attr]')) b.onclick = (e) => G.send({ t: 'attr', k: b.dataset.attr, n: e.shiftKey ? 5 : 1 });
+    const st = G.st;
+    $('charstats').innerHTML = [['Life', st.mhp], ['Mana', st.mmp], ['Damage', `+${st.dmg}%`], ['Attack speed', `+${Math.round(st.as)}%`], ['Move speed', `+${Math.round(st.ms)}%`], ['Crit', `${st.crit}%`], ['Armor', Math.round(st.def)], ['Magic find', `${st.mf}%`]]
+      .map(([a, b]) => `<div><span>${a}</span><b>${esc(b)}</b></div>`).join('');
+  }
+  if (!$('w-bounty').hidden) {
+    $('blist').innerHTML = (G.hero.bounties || []).map((b) => `<div class="bty"><b>${esc(b.text)}</b><div class="bar xp"><i style="width:${(b.have / b.n) * 100}%"></i><b>${b.have}/${b.n}</b></div><footer><span>Reward: ${b.reward.gold} gold, ${b.reward.xp} XP and a loot cache</span><button class="btn small" data-rr="${b.id}">Reroll 50g</button></footer></div>`).join('');
+    for (const b of $('blist').querySelectorAll('[data-rr]')) b.onclick = () => G.send({ t: 'reroll', id: +b.dataset.rr });
+  }
+  if (!$('w-wp').hidden) {
+    $('wplist').innerHTML = WAYPOINTS.map((w) => { const on = (G.hero.wps || []).includes(w.id); return `<div class="wprow${on ? '' : ' locked'}"><span>${w.name}</span>${on ? `<button class="btn small" data-wp="${w.id}">Travel</button>` : '<span class="hint">Not found yet</span>'}</div>`; }).join('');
+    for (const b of $('wplist').querySelectorAll('[data-wp]')) b.onclick = () => { G.send({ t: 'wp', id: b.dataset.wp }); close('w-wp'); };
+  }
 }
 
 // ---------- party & players ----------
@@ -413,6 +483,7 @@ export function renderPlayers() {
     list.append(row);
   }
   if (!G.who.length) list.textContent = 'Loading…';
+  $('lb').innerHTML = G.lb.map(([n, l, c, k]) => `<li><b>${esc(n)}</b> <small>Level ${l} ${CLASSES[c].name} · ${k} kills</small></li>`).join('') || '<li>No heroes yet</li>';
 }
 export async function offerInvite(p) {
   if (G.party.some((m) => m.id === p.id)) return toast(`${p.name} is in your party`);

@@ -23,7 +23,7 @@ const ZONE_RING = { 1: [0.93, 0.82], 2: [0.82, 0.56], 3: [0.56, 0.3], 4: [0.3, 0
 function zoneDepth(x, y, b) { const [o, i] = ZONE_RING[b] || [1, 0], d = Math.hypot(x - C, y - C) / C; return Math.max(0, Math.min(1, (o - d) / (o - i))); }
 
 export class Game {
-  constructor(store) {
+  constructor(store, opts = {}) {
     this.store = store;
     this.players = new Map();
     this.enemies = new Map();
@@ -35,7 +35,7 @@ export class Game {
     this.lairCd = {};        // boss type -> seconds until it can respawn
     this.shrines = SHRINES.map((sh) => ({ ...sh, cd: 0 }));
     this.event = null;       // the current Shard Meteor event
-    this.eventT = 90;        // seconds until the next one
+    this.eventT = opts.eventDelay || 90; // seconds until the next one
     this.lb = [];            // Hall of Heroes
     this.nid = 1;
     this.tickN = 0;
@@ -556,7 +556,12 @@ export class Game {
   }
 
   // ---------- bounties ----------
+  // A new bounty that isn't a duplicate of one already on the board
   genBounty(h) {
+    for (let i = 0; i < 12; i++) { const b = this.rollBounty(h); if (!(h.bounties || []).some((o) => o.kind === b.kind && o.target === b.target)) return b; }
+    return this.rollBounty(h);
+  }
+  rollBounty(h) {
     const zone = h.lvl < 4 ? 1 : h.lvl < 9 ? 2 : h.lvl < 16 ? 3 : 4;
     const x = rnd(), id = this.id();
     const reward = { gold: 40 + h.lvl * 25, xp: Math.round(need(h.lvl) * 0.25) };
@@ -1044,7 +1049,7 @@ export class Game {
       if (sendGround) {
         const gr = [];
         for (const g of this.ground.values()) if (this.canSee(p, g) && Math.abs(g.x - p.x) < 20 && Math.abs(g.y - p.y) < 20) {
-          gr.push([g.id, r2(g.x), r2(g.y), g.it.rarity || 0, g.it.n ? `${g.it.name} x${g.it.n}` : g.it.name, g.it.slot, g.it.kind || g.it.wt || '', g.it.tier || 0, g.it.leg || '']);
+          gr.push([g.id, r2(g.x), r2(g.y), g.it.rarity || 0, g.it.n ? `${g.it.name} x${g.it.n}` : g.it.name, g.it.slot, g.it.kind || g.it.wt || '', g.it.tier || 0, g.it.leg || '', g.it.set || '']);
         }
         msg.gr = gr;
         msg.pt = p.party ? [...p.party.members].filter((id) => id !== p.id).map((id) => this.players.get(id)).filter(Boolean)
