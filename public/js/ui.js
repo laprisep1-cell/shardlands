@@ -332,6 +332,28 @@ function showTip(el, x, y) {
 let drag = null;
 export const dragging = () => !!(drag && drag.active);
 const preview = document.createElement('div'); preview.id = 'preview';
+// What a drop at (x, y) in container c would do. Mirrors the server's rules exactly:
+// 'ok' (empty space), 'merge' (same stack), 'swap' (one item that fits back where yours came from), 'bad'.
+function dropResult(it, c, x, y) {
+  const [w, h] = itemSize(it);
+  if (x < 0 || y < 0 || x + w > c.w || y + h > c.h) return 'bad';
+  const bl = c.items.filter((o) => o.id !== it.id && overlapsAt(it, x, y, o));
+  if (!bl.length) return 'ok';
+  if (bl.length > 1) return 'bad';
+  const other = bl[0];
+  if (isStack(it) && other.kind === it.kind) return other.n < STACKS[it.kind].max ? 'merge' : 'bad';
+  const src = G.inv.items.includes(it) ? G.inv : G.stash.items.includes(it) ? G.stash : null;
+  if (!src) { // dragged from the doll: the other item must be wearable in that slot
+    const slot = EQ_SLOTS.find((sl) => G.eq[sl] === it);
+    return slot && slotsFor(other.slot).includes(slot) && (other.slot !== 'weapon' || other.cls === G.me.cls) ? 'swap' : 'bad';
+  }
+  // place the dragged item, then check the other fits exactly into the spot it left
+  const [ow, oh] = itemSize(other), sx = it.gx, sy = it.gy;
+  if (sx + ow > src.w || sy + oh > src.h) return 'bad';
+  const after = src.items.filter((o) => o !== it && o !== other);
+  if (src === c) after.push({ ...it, gx: x, gy: y });
+  return after.some((o) => overlapsAt(other, sx, sy, o)) ? 'bad' : 'swap';
+}
 function overlapsAt(it, x, y, o) { const [w, h] = itemSize(it), [ow, oh] = itemSize(o); return x < o.gx + ow && x + w > o.gx && y < o.gy + oh && y + h > o.gy; }
 function dropTarget(e, drag) {
   const el = document.elementFromPoint(e.clientX, e.clientY); if (!el) return null;
@@ -380,9 +402,8 @@ function initDrag() {
     preview.remove();
     const t = dropTarget(e, drag); if (!t) return;
     if (t.kind === 'grid') {
-      const inb = t.x >= 0 && t.y >= 0 && t.x + drag.w <= t.c.w && t.y + drag.h <= t.c.h;
-      const bl = inb ? t.c.items.filter((o) => o.id !== drag.it.id && overlapsAt(drag.it, t.x, t.y, o)) : [];
-      preview.className = !inb || bl.length > 1 ? 'bad' : bl.length === 1 ? 'swap' : 'ok';
+      const res = dropResult(drag.it, t.c, t.x, t.y);
+      preview.className = res === 'bad' ? 'bad' : res === 'swap' ? 'swap' : 'ok';
       Object.assign(preview.style, { left: `${Math.max(0, t.x) * cs}px`, top: `${Math.max(0, t.y) * cs}px`, width: `${drag.w * cs}px`, height: `${drag.h * cs}px` });
       t.el.append(preview);
     }
@@ -404,7 +425,7 @@ function initDrag() {
     }
     const t = dropTarget(e, d); if (!t) return;
     if (t.kind === 'socket') return G.send({ t: 'socket', gem: it.id, item: t.id });
-    if (t.kind === 'grid') G.send({ t: 'mv', id: it.id, to: t.to, x: t.x, y: t.y });
+    if (t.kind === 'grid') { if (dropResult(it, t.c, t.x, t.y) === 'bad') { sfx('error'); return toast("That doesn't fit there", '#ff7a85'); } G.send({ t: 'mv', id: it.id, to: t.to, x: t.x, y: t.y }); }
     if (t.kind === 'eq') G.send({ t: 'mv', id: it.id, to: 'eq', slot: t.slot });
     if (t.kind === 'forge') { if (isStack(it)) return toast('Only gear can be forged'); if (where === 'stash') return toast('Take it out of the stash first'); forgeId = it.id; renderForge(); }
     if (t.kind === 'world') {

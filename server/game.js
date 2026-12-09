@@ -392,9 +392,8 @@ export class Game {
     const oldOX = other.gx, oldOY = other.gy;
     this.detach(p, loc); removeItem(c, other);
     it.gx = x; it.gy = y; c.items.push(it);
+    // Swap only when the other item fits exactly where the dragged one came from; never shove it elsewhere
     if (fits(loc.c, other, srcX, srcY)) { other.gx = srcX; other.gy = srcY; loc.c.items.push(other); return this.refresh(p); }
-    const spot = findSpot(loc.c, other);
-    if (spot) { other.gx = spot.x; other.gy = spot.y; loc.c.items.push(other); return this.refresh(p); }
     // revert
     removeItem(c, it); it.gx = srcX; it.gy = srcY; loc.c.items.push(it); other.gx = oldOX; other.gy = oldOY; c.items.push(other);
     this.toast(p, 'Not enough room to swap', '#ff7a85');
