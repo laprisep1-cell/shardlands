@@ -24,13 +24,15 @@
       <div class="row"><span class="lab">EXP:</span><div class="bar xp"><i id="bxp"></i><b id="txp"></b></div></div>
     </section>
 
+    <div id="party"></div>
+
     <section class="panel" id="mapbox">
       <h3 id="zone">Camp</h3>
       <canvas id="mini" width="200" height="200" aria-label="Minimap"></canvas>
-      <p id="online">1 online</p>
+      <button id="online" class="linkish">1 online</button>
     </section>
 
-    <div id="bossbar" class="panel" hidden><h3>The Hollow King</h3><div class="bar hp"><i id="bboss"></i></div></div>
+    <div id="bossbar" class="panel" hidden><h3 id="bossname">Boss</h3><div class="bar hp"><i id="bboss"></i></div></div>
 
     <div id="skillbar">
       <button class="skill" id="sk0" title="Primary attack"><img alt=""><kbd>LMB</kbd></button>
@@ -41,7 +43,9 @@
     </div>
 
     <div id="menubtns">
-      <button class="btn small" id="b-inv">Inventory <kbd>I</kbd></button>
+      <button class="btn small" id="b-inv">Inventory <kbd>Z</kbd></button>
+      <button class="btn small" id="b-players">Party <kbd>P</kbd></button>
+      <button class="btn small" id="b-settings">Settings <kbd>O</kbd></button>
       <button class="btn small" id="b-help">Help <kbd>H</kbd></button>
     </div>
 
@@ -104,13 +108,29 @@
     <ul class="help">
       <li><kbd>WASD</kbd> move · <kbd>Mouse</kbd> aim · hold <kbd>LMB</kbd> to attack</li>
       <li><kbd>RMB</kbd> / <kbd>Space</kbd> skill 1 · <kbd>Q</kbd> skill 2 (level 5)</li>
+      <li>Boss lairs are marked on the minimap: Grukk (Lowlands), Elder Treant (Midlands), Lich of Ash (Godlands), the Hollow King (centre).</li>
       <li><kbd>1</kbd> / <kbd>2</kbd> drink potions · <kbd>F</kbd> auto-attack</li>
-      <li><kbd>I</kbd> inventory · <kbd>E</kbd> talk to camp NPCs · <kbd>Enter</kbd> chat</li>
+      <li><kbd>Z</kbd> inventory · <kbd>P</kbd> players &amp; party · <kbd>O</kbd> settings · <kbd>E</kbd> talk to camp NPCs · <kbd>Enter</kbd> chat</li>
       <li>Click loot on the ground to walk over and pick it up. Potions and materials are picked up automatically.</li>
       <li>Loot is personal: everyone who hits a monster gets their own drops. Drop items on the ground to trade.</li>
       <li>Rarity: <b class="r0">Normal</b> · <b class="r1">Magic</b> · <b class="r2">Rare</b> · <b class="r3">Legendary</b></li>
       <li>Camp is safe and heals you. Stash (chest), Pella (merchant) and Borin (smith) live there.</li>
     </ul>
+  </section>
+
+  <section class="panel window dialog" id="w-settings" hidden>
+    <header><h3>Settings Menu</h3><button class="close" data-close="w-settings">Close ✕</button></header>
+    <label class="toggle"><span>Music</span><input type="checkbox" id="set-music"><i aria-hidden="true"></i></label>
+    <label class="toggle"><span>Sound FX</span><input type="checkbox" id="set-sfx"><i aria-hidden="true"></i></label>
+    <label class="toggle"><span>Damage numbers</span><input type="checkbox" id="set-nums"><i aria-hidden="true"></i></label>
+    <label class="slider"><span>Volume</span><input type="range" id="set-vol" min="0" max="100" step="5"></label>
+  </section>
+
+  <section class="panel window dialog" id="w-players" hidden>
+    <header><h3>Players &amp; Party</h3><button class="close" data-close="w-players">Close ✕</button></header>
+    <div id="plist"></div>
+    <div class="go"><button class="btn small" id="b-leave">Leave party</button></div>
+    <p class="hint">Party up to 4: everyone nearby shares XP and gets their own loot from kills. Click a hero in the world to invite them. Chat: /p message (party), /w name message (whisper), /invite name.</p>
   </section>
 
   <div id="tooltip" hidden></div>
@@ -127,6 +147,7 @@
       </div>
       <button class="btn big" id="m-new">New Hero</button>
       <button class="btn big" id="m-cont" hidden>Continue</button>
+      <button class="btn big" id="m-settings">Settings</button>
       <button class="btn big" id="m-help">Help</button>
       <p class="hint" id="m-status">Connecting…</p>
     </section>

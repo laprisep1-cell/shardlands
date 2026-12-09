@@ -5,6 +5,8 @@ import {
 } from '../shared/content.js';
 import { NPCS, NPC_RANGE } from '../shared/world.js';
 import { SPR, itemIcon, iconURL, hudIcon } from './art.js';
+import { sfx, settings, saveSettings } from './audio.js';
+import { MONSTERS } from '../shared/content.js';
 
 const $ = (id) => document.getElementById(id);
 const RCOL = ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'];
@@ -41,8 +43,24 @@ export function init(game, fns) {
   $('sk0').onclick = () => { G.auto = !G.auto; toast(`Auto-attack ${G.auto ? 'on' : 'off'}`); };
   $('b-reforge').onclick = () => forgeId && G.send({ t: 'reforge', id: forgeId });
   $('b-salvage').onclick = async () => { const it = findItem(forgeId); if (!it) return; if (it.rarity >= 2 && !(await dialog('Salvage?', `Destroy ${it.name} for materials?`, 'Yes', 'No'))) return; G.send({ t: 'salvage', id: forgeId }); forgeId = 0; renderForge(); };
-  $('chatform').addEventListener('submit', (e) => { e.preventDefault(); const t = $('chatin').value.trim(); $('chatin').value = ''; $('chatin').blur(); if (t) G.send({ t: 'chat', m: t }); });
+  $('chatform').addEventListener('submit', (e) => {
+    e.preventDefault(); const t = $('chatin').value.trim(); $('chatin').value = ''; $('chatin').blur();
+    if (!t) return;
+    if (/^\/(invite|party) /i.test(t)) return G.send({ t: 'pinv', name: t.replace(/^\/\w+ /, '') });
+    if (/^\/leave$/i.test(t)) return G.send({ t: 'pleave' });
+    if (/^\/help$/i.test(t)) return addChat('', 'Commands: /p message · /w name message · /invite name · /leave', false, true);
+    G.send({ t: 'chat', m: t });
+  });
   initDrag();
+  // settings menu
+  const bind = (id, key) => { const el = $(id); el.checked = settings[key]; el.onchange = () => { settings[key] = el.checked; saveSettings(); sfx('click'); }; };
+  bind('set-music', 'music'); bind('set-sfx', 'sfx'); bind('set-nums', 'nums');
+  $('set-vol').value = Math.round(settings.vol * 100);
+  $('set-vol').oninput = () => { settings.vol = $('set-vol').value / 100; saveSettings(); };
+  $('m-settings').onclick = () => toggle('w-settings'); $('b-settings').onclick = () => toggle('w-settings');
+  $('b-players').onclick = () => toggle('w-players'); $('online').onclick = () => toggle('w-players');
+  $('b-leave').onclick = () => G.send({ t: 'pleave' });
+  document.addEventListener('click', (e) => { if (e.target.closest('.btn, .close, .mode, .skill')) sfx('click'); });
 }
 export function setStatus(t) { $('m-status').textContent = t; }
 function setMode(m) {
@@ -83,10 +101,10 @@ export function toast(text, col) {
   $('toasts').append(d); setTimeout(() => d.remove(), 3200);
   while ($('toasts').children.length > 5) $('toasts').firstChild.remove();
 }
-export function addChat(name, text, mine, sys) {
+export function addChat(name, text, mine, sys, kind) {
   const p = document.createElement('p');
   if (sys) { p.className = 'sys'; p.textContent = text; }
-  else { const b = document.createElement('b'); b.textContent = `${name}${mine ? ' (you)' : ''}: `; p.append(b, document.createTextNode(text)); bubbles.set(name, { m: text, t: performance.now() }); }
+  else { if (kind) p.className = kind; const b = document.createElement('b'); b.textContent = `${kind === 'p' ? '[Party] ' : kind === 'w' ? '[Whisper] ' : ''}${name}${mine && kind !== 'w' ? ' (you)' : ''}: `; p.append(b, document.createTextNode(text)); bubbles.set(name, { m: text, t: performance.now() }); }
   const log = $('chatlog'); log.append(p); while (log.children.length > 60) log.firstChild.remove(); log.scrollTop = log.scrollHeight;
 }
 let dlgResolve = null;
@@ -101,8 +119,8 @@ export function dialog(title, text, yes = 'Yes', no = 'No') {
 export function closeDialog() { $('dialog').hidden = true; dlgResolve = null; }
 
 // ---------- windows ----------
-const WINS = ['w-inv', 'w-stash', 'w-shop', 'w-forge', 'w-help'];
-export function open(id) { $(id).hidden = false; if (id === 'w-stash' || id === 'w-shop' || id === 'w-forge') $('w-inv').hidden = false; renderInventory(); }
+const WINS = ['w-inv', 'w-stash', 'w-shop', 'w-forge', 'w-help', 'w-players', 'w-settings'];
+export function open(id) { $(id).hidden = false; if (id === 'w-players') setTimeout(renderPlayers); if (id === 'w-stash' || id === 'w-shop' || id === 'w-forge') $('w-inv').hidden = false; renderInventory(); }
 export function close(id) { $(id).hidden = true; if (id === 'w-forge') { forgeId = 0; } hideTip(); }
 export function toggle(id) { if ($(id).hidden) open(id); else close(id); }
 export function closeAll() { for (const w of WINS) close(w); }
@@ -128,8 +146,8 @@ export function tick(dt) {
   $('sk2').classList.toggle('locked', lvl < SKILL2_LVL);
   $('zone').textContent = api.zoneAt(G.me.x, G.me.y);
   $('online').textContent = `${G.players.size + 1} online`;
-  const boss = [...G.enemies.values()].find((e) => e.type === 'boss');
-  $('bossbar').hidden = !boss; if (boss) $('bboss').style.width = `${boss.hp}%`;
+  const boss = [...G.enemies.values()].filter((e) => MONSTERS[e.type].boss).sort((a, b) => Math.hypot(a.x - G.me.x, a.y - G.me.y) - Math.hypot(b.x - G.me.x, b.y - G.me.y))[0];
+  $('bossbar').hidden = !boss; if (boss) { $('bboss').style.width = `${boss.hp}%`; $('bossname').textContent = `${MONSTERS[boss.type].name} · Lv ${boss.lvl}`; }
   // NPC windows close when you walk away
   const far = (k) => Math.hypot(G.me.x - NPCS[k].x, G.me.y - NPCS[k].y) > NPC_RANGE + 1;
   if (!$('w-stash').hidden && far('stash')) close('w-stash');
@@ -278,7 +296,7 @@ function initDrag() {
     }
     if (!drag.active) {
       if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
-      drag.active = true; hideTip(); drag.el.classList.add('dragging');
+      drag.active = true; hideTip(); drag.el.classList.add('dragging'); sfx('drag');
       const cs = cell(); Object.assign($('ghost').style, { width: `${drag.w * cs}px`, height: `${drag.h * cs}px` });
       $('ghost').querySelector('img').src = iconURL(drag.it); $('ghost').hidden = false;
     }
@@ -359,4 +377,48 @@ function renderForge() {
   $('b-reforge').textContent = rec.verb;
   $('b-reforge').disabled = have < rec.n || myGold < gold || G.eq.weapon === it && false;
   $('b-salvage').disabled = Object.values(G.eq).includes(it);
+}
+
+// ---------- party & players ----------
+let expectInv = false;
+export function invChanged() { if (expectInv) { sfx('dropin'); expectInv = false; } }
+document.addEventListener('pointerup', () => { expectInv = true; setTimeout(() => { expectInv = false; }, 600); }, true);
+document.addEventListener('contextmenu', () => { expectInv = true; setTimeout(() => { expectInv = false; }, 600); }, true);
+const spriteCanvas = (cls) => { const c = document.createElement('canvas'); c.width = 10; c.height = 11; c.getContext('2d').drawImage(SPR[CLASSES[cls].id], 0, 0); return c; };
+export function renderParty() {
+  const box = $('party'); box.textContent = '';
+  for (const m of G.party) {
+    const d = document.createElement('div'); d.className = `panel mate${m.dead ? ' dead' : ''}`;
+    const info = document.createElement('div'), b = document.createElement('b'), bar = document.createElement('div'), fill = document.createElement('i');
+    b.textContent = `${m.name} · ${m.lvl}`; bar.className = 'bar hp'; fill.style.width = `${m.hp}%`; bar.append(fill); info.append(b, bar);
+    const tp = document.createElement('button'); tp.className = 'btn small'; tp.textContent = G.tpCd > 0 ? `${G.tpCd}s` : 'TP'; tp.title = `Teleport to ${m.name}`; tp.disabled = G.tpCd > 0 || m.dead;
+    tp.onclick = () => G.send({ t: 'tp', id: m.id });
+    d.append(spriteCanvas(m.cls), info, tp); box.append(d);
+  }
+  $('b-leave').disabled = !G.party.length;
+}
+export function renderPlayers() {
+  if ($('w-players').hidden) return;
+  const list = $('plist'); list.textContent = '';
+  for (const p of G.who) {
+    const row = document.createElement('div'); row.className = 'prow';
+    const t = document.createElement('div'), n = document.createElement('b'), sm = document.createElement('small');
+    n.textContent = p.id === G.id ? `${p.name} (you)` : p.name; sm.textContent = `Level ${p.lvl} ${CLASSES[p.cls].name} · ${p.zone}`; t.append(n, sm);
+    row.append(spriteCanvas(p.cls), t);
+    if (p.id !== G.id) {
+      const b = document.createElement('button'); b.className = 'btn small';
+      if (p.party) { b.textContent = 'In party'; b.disabled = true; } else { b.textContent = 'Invite'; b.onclick = () => G.send({ t: 'pinv', id: p.id }); }
+      row.append(b);
+    }
+    list.append(row);
+  }
+  if (!G.who.length) list.textContent = 'Loading…';
+}
+export async function offerInvite(p) {
+  if (G.party.some((m) => m.id === p.id)) return toast(`${p.name} is in your party`);
+  if (await dialog('Party', `Invite ${p.name} to your party?`, 'Invite', 'Cancel')) G.send({ t: 'pinv', id: p.id });
+}
+export async function partyInvite(id, name) {
+  const ok = await dialog('Party invite', `${name} invites you to their party.`, 'Accept', 'Decline');
+  G.send({ t: ok ? 'pacc' : 'pdec', id });
 }

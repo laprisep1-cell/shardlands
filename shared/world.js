@@ -9,7 +9,7 @@ export const WATER = 0, SAND = 1, GRASS = 2, FOREST = 3, GOD = 4, ARENA = 5, TRE
 
 export const ZONE = { 0: 'Sea', 1: 'Beach', 2: 'Lowlands', 3: 'Midlands', 4: 'Godlands', 5: 'Hollow Throne', 8: 'Camp' };
 // Monster level range per biome [min, max]
-export const ZONE_LVL = { 1: [1, 2], 2: [3, 7], 3: [8, 14], 4: [15, 24], 5: [25, 27] };
+export const ZONE_LVL = { 1: [1, 3], 2: [3, 8], 3: [8, 15], 4: [15, 24], 5: [24, 27] };
 
 export function hash(x, y) {
   let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(SEED, 982451653)) | 0;
@@ -65,6 +65,21 @@ export const NPC_RANGE = 2.6;
     if (biome[i] === ARENA) tiles[i] = ARENA;
   }
 })();
+
+// Boss lairs: cleared arenas in each zone. The Hollow King sits on the throne at the centre.
+export const LAIRS = [
+  { boss: 'warchief', lvl: 8, ang: 3.75, r: 0.69, b: GRASS },
+  { boss: 'treant', lvl: 15, ang: 5.55, r: 0.43, b: FOREST },
+  { boss: 'lich', lvl: 24, ang: 1.05, r: 0.2, b: GOD },
+  { boss: 'boss', lvl: 28, ang: 0, r: 0, b: ARENA },
+].map((l) => ({ ...l, x: Math.floor(C + Math.cos(l.ang) * l.r * C) + 0.5, y: Math.floor(C + Math.sin(l.ang) * l.r * C) + 0.5 }));
+for (const l of LAIRS) {
+  if (l.boss === 'boss') continue;
+  for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) if (x * x + y * y <= 17) {
+    const i = ((l.y | 0) + y) * N + (l.x | 0) + x;
+    tiles[i] = l.b; biome[i] = l.b;
+  }
+}
 
 export const tileAt = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? WATER : tiles[(y | 0) * N + (x | 0)]);
 export const biomeAt = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? WATER : biome[(y | 0) * N + (x | 0)]);

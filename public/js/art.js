@@ -4,7 +4,7 @@ import { N, tiles, biome, hash, WATER, SAND, GRASS, FOREST, GOD, ARENA, TREE, RO
 const OUTLINE = '#100c1e';
 
 // ---------- character sprites (8px art, auto outline) ----------
-const PAL = { P: '#6a34b8', p: '#9d6ae0', S: '#f2c79b', E: '#1b1b2a', Y: '#ffd23f', B: '#4a2f1f', G: '#3f9e48', g: '#86dd6a', L: '#8a5a33', M: '#b9c2d0', m: '#e6ecf5', K: '#2a2f3a', R: '#d9363e', N: '#7a9a3a', W: '#f4f1e8', V: '#4b3a63', v: '#6d5a8a', T: '#3c8a3c', t: '#5fb355', D: '#6b4a2b', I: '#8a2be2', C: '#cfc6dc', w: '#ffffff', b: '#4aa8ff', F: '#dff4ff', O: '#e07a2a' };
+const PAL = { H: '#6b7280', h: '#9aa3ad', P: '#6a34b8', p: '#9d6ae0', S: '#f2c79b', E: '#1b1b2a', Y: '#ffd23f', B: '#4a2f1f', G: '#3f9e48', g: '#86dd6a', L: '#8a5a33', M: '#b9c2d0', m: '#e6ecf5', K: '#2a2f3a', R: '#d9363e', N: '#7a9a3a', W: '#f4f1e8', V: '#4b3a63', v: '#6d5a8a', T: '#3c8a3c', t: '#5fb355', D: '#6b4a2b', I: '#8a2be2', C: '#cfc6dc', w: '#ffffff', b: '#4aa8ff', F: '#dff4ff', O: '#e07a2a' };
 const ART = {
   wizard: ['...pp...', '..pPPp..', '.pPPPPp.', 'PPPPPPPP', '..SESE..', '..SSSS..', '.PpYYpP.', '.PPPPPP.', '..B..B..'],
   archer: ['..GGGG..', '.GgGGGG.', 'GGGGGGGG', '.GSESEG.', '..SSSS..', '.LGGGGL.', '.LGYYGL.', '..GGGG..', '..B..B..'],
@@ -16,6 +16,14 @@ const ART = {
   skel: ['..WWWW..', '.WWWWWW.', '.WKWWKW.', '.WWWWWW.', '..WKKW..', '...WW...', '.WWWWWW.', 'W.WWWW.W', '..W..W..'],
   eye: ['..RRRR..', '.RWWWWR.', 'RWWIIWWR', 'RWIKKIWR', 'RWIKKIWR', 'RWWIIWWR', '.RWWWWR.', '..RRRR..'],
   boss: ['...Y...YY...Y...', '...YY.YYYY.YY...', '...YYYYYYYYYY...', '..CCCCCCCCCCCC..', '.CCCCCCCCCCCCCC.', '.CCKKCCCCCCKKCC.', '.CCKRKCCCCKRKCC.', '.CCCKCCCCCCKCCC.', '..CCCCKKKKCCCC..', '..CCCKWKWKCCCC..', '...CCCCCCCCCC...', '.PPPCCCCCCCCPPP.', 'PPPPPPPPPPPPPPPP', 'PPP.PPPPPPPP.PPP', 'PP..PPPPPPPP..PP', 'P...PP....PP...P'],
+  crab: ['R......R', 'RR....RR', '.R.EE.R.', '..RRRR..', '.ROROOR.', 'RRRRRRRR', 'R.R..R.R'],
+  wolf: ['.H....H.', '.HH..HH.', '.HhhhhH.', 'HHYHHYHH', '.HHWWHH.', '..HHHH..', '.HH..HH.'],
+  spider: ['V.V..V.V', '.V.VV.V.', 'VVVVVVVV', '.VRVVRV.', 'VVVVVVVV', '.V.VV.V.', 'V.V..V.V'],
+  wraith: ['..CCCC..', '.CCCCCC.', 'CCbCCbCC', 'CCCCCCCC', 'CCCKKCCC', 'CCCCCCCC', 'C.CC.CC.', '.C..C..C'],
+  golem: ['..HHHH..', '.HbHHbH.', 'HHHHHHHH', 'HhHbbHhH', 'HH.HH.HH', 'HH.HH.HH', '.HH..HH.'],
+  warchief: ['..M..........M..', '..MM........MM..', '...MMMMMMMMMM...', '..NNMMMMMMMMNN..', '.NNNNNNNNNNNNNN.', 'NNNRRNNNNNNRRNNN', '.NNNNNNNNNNNNNN.', '..NNNWNWWNWNNN..', '...NNNNNNNNNN...', '.LLLLLLLLLLLLLL.', 'LLLYLLLLLLLLYLLL', 'LLLLLLLLLLLLLLLL', 'NN.LLLLLLLLLL.NN', 'N..LLLLLLLLLL..N', '...LLL....LLL...', '..BBB......BBB..'],
+  treant: ['...TTTTTTTTTT...', '..TTtTTTTTTtTT..', '.TTTTTTTTTTTTTT.', 'TTtTTTTTTTTTTtTT', 'TTTTTTTTTTTTTTTT', '.TTTDDDDDDDDTTT.', '...DDYDDDDYDDD..', '...DDDDDDDDDDD..', '...DDDKKKKDDDD..', '..DDDDDDDDDDDD..', '.DDDDDDDDDDDDDD.', 'DD.DDDDDDDDDD.DD', 'D..DDDDDDDDDD..D', '...DDD....DDD...', '..DDDD....DDDD..', '.DD..D....D..DD.'],
+  lich: ['....Y..YY..Y....', '....YYYYYYYY....', '...WWWWWWWWWW...', '..WWWWWWWWWWWW..', '..WWKKWWWWKKWW..', '..WWKbWWWWKbWW..', '..WWWWWKKWWWWW..', '...WWKWKWKWW....', '....WWWWWWWW....', '..PPPPPPPPPPPP..', '.PPPPPpPPpPPPPP.', 'PPPPPPPPPPPPPPPP', 'W.PPPPPPPPPPPP.W', '..PPPPPPPPPPPP..', '..PPPPPPPPPPPP..', '.PPPP.PPPP.PPPP.'],
   merchant: ['..YYYY..', '.YYYYYY.', '..SESE..', '..SSSS..', '.LLLLLL.', 'LLGGGGLL', '.LLLLLL.', '..B..B..'],
   smith: ['..DDDD..', '.DDDDDD.', '.DSESED.', '..SSSS..', '.KSSSSK.', '.KKKKKK.', '.KKKKKK.', '..B..B..'],
   stash: ['........', '.DDDDDD.', 'DYDDDDYD', 'DDDDDDDD', 'YYYKYYYY', 'DDDDDDDD', 'DYDDDDYD', '.DDDDDD.'],

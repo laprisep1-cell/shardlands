@@ -1,10 +1,11 @@
 // Shardlands client: connects to the server, predicts your movement, renders the shared world.
-import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, biomeAt, solid, blocksShot, inCamp, moveObj } from '../shared/world.js';
+import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, LAIRS, biomeAt, solid, blocksShot, inCamp, moveObj } from '../shared/world.js';
 import { CLASSES, primaryShots, MONSTERS, TICK, SKILL2_LVL } from '../shared/content.js';
 import { SPR, buildMaps, itemIcon } from './art.js';
 import * as UI from './ui.js';
 import { SERVER_URL } from './config.js';
 import { startLocal } from './local.js';
+import { sfx, setMood, settings } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const cv = $('game'), g = cv.getContext('2d');
@@ -20,7 +21,8 @@ export const G = {
   meArr: null,             // [hp, mhp, mp, mmp, xp, need, lvl, gold, cd1, cd2, buff]
   inv: null, stash: null, eq: {}, st: null,
   players: new Map(), enemies: new Map(), ground: [], ebs: new Map(), pbs: [], fx: [], aoes: [],
-  auto: false, walkTo: null, hoverLoot: null, hoverNpc: null,
+  auto: false, walkTo: null, hoverLoot: null, hoverNpc: null, hoverPlayer: null,
+  party: [], who: [], tpCd: 0, seenGround: new Set(),
   send(o) { if (G.ws && G.ws.readyState === 1) G.ws.send(JSON.stringify(o)); },
 };
 let SC = 4, TS = 32, shake = 0, hurtFlash = 0;
@@ -80,7 +82,7 @@ function onMsg(m) {
     return;
   }
   if (m.t === 'pos') { if (G.me) { G.me.x = m.x; G.me.y = m.y; } if (m.respawn) { G.me.dead = false; UI.closeDialog(); } return; }
-  if (m.t === 'dead') { G.me.dead = true; UI.dialog('You died', `Slain by ${m.by}. Lost ${m.lost} gold. Respawning at camp…`, null, null); return; }
+  if (m.t === 'dead') { sfx('death'); G.me.dead = true; UI.dialog('You died', `Slain by ${m.by}. Lost ${m.lost} gold. Respawning at camp…`, null, null); return; }
   if (m.t === 's') return onSnap(m);
 }
 
@@ -101,30 +103,47 @@ function onSnap(m) {
     seenE.add(id);
     let e = G.enemies.get(id);
     if (!e) { e = { x, y, flash: 0, ph: rnd() * 6, face: 1 }; G.enemies.set(id, e); }
+    else if (Math.hypot(x - e.x, y - e.y) > 3) { e.x = x; e.y = y; } // teleports snap instead of sliding
     if (x !== e.tx) e.face = x < (e.tx ?? x) ? -1 : 1;
     Object.assign(e, { type, tx: x, ty: y, hp, elite, lvl, stun });
   }
   for (const id of G.enemies.keys()) if (!seenE.has(id)) G.enemies.delete(id);
   G.meArr = m.me;
-  if (m.gr) G.ground = m.gr.map(([id, x, y, r, name, slot, kind, tier, leg]) => ({ id, x, y, r, name, slot, kind, tier, leg }));
-  if (m.inv) { G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; UI.renderInventory(); }
+  if (m.gr) {
+    G.ground = m.gr.map(([id, x, y, r, name, slot, kind, tier, leg]) => ({ id, x, y, r, name, slot, kind, tier, leg }));
+    let best = 0;
+    for (const it of G.ground) if (!G.seenGround.has(it.id)) { G.seenGround.add(it.id); if (it.slot !== 'potion' && it.slot !== 'mat') best = Math.max(best, it.r); }
+    if (best >= 1) sfx('drop' + best);
+  }
+  if (m.pt) { G.party = m.pt.map(([id, name, cls, lvl, hp, x, y, dead]) => ({ id, name, cls, lvl, hp, x, y, dead })); G.tpCd = m.tp || 0; UI.renderParty(); }
+  if (m.who) { G.who = m.who.map(([id, name, lvl, cls, b, party]) => ({ id, name, lvl, cls, zone: ZONE[b] || '', party })); UI.renderPlayers(); }
+  if (m.inv) { const had = !!G.inv; G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; UI.renderInventory(); if (had) UI.invChanged(); }
   for (const e of m.ev) onEvent(e);
 }
 
 const LEGCODE = [null, 'multishot', 'pierce'];
 function onEvent(e) {
   switch (e[0]) {
-    case 'eb': { const [, id, x, y, a, bs, col, size] = e; G.ebs.set(id, { id, x, y, vx: Math.cos(a) * bs, vy: Math.sin(a) * bs, a, t: 0, life: 9 / bs, col, size }); break; }
+    case 'eb': { const [, id, x, y, a, bs, col, size, slow] = e; G.ebs.set(id, { id, x, y, vx: Math.cos(a) * bs, vy: Math.sin(a) * bs, a, t: 0, life: 9 / bs, col, size, slow }); break; }
     case 'pb': { const [, , x, y, a, cls, leg, wt] = e; spawnShots(x, y, a, primaryShots(cls, LEGCODE[leg], wt), true); break; }
     case 'sk': skillFx(e); break;
-    case 'dm': { const [, x, y, d, crit] = e; const en = nearestEnemy(x, y); if (en) en.flash = 0.08; num(x, y - 0.6, crit ? `${d}!` : d, crit ? '#ffd23f' : '#ffffff', crit ? 1.35 : 1); break; }
-    case 'dmgp': { const [, pid, d] = e; const p = pid === G.id ? G.me : G.players.get(pid); if (p) num(p.x, p.y - 0.9, `-${d}`, '#ff5a5a', 1.1); if (pid === G.id) { hurtFlash = 0.25; shake = 0.15; } break; }
-    case 'die': { const en = G.enemies.get(e[1]); if (en) { burst(en.x, en.y, MONSTERS[en.type].sh ? MONSTERS[en.type].sh.col : '#ffd23f', 12); G.enemies.delete(e[1]); } break; }
-    case 'gold': num(e[1], e[2] - 1.1, `+${e[3]}g`, '#ffd23f', 0.9); break;
-    case 'lv': { const p = e[1] === G.id ? G.me : G.players.get(e[1]); if (p) { ring(p.x, p.y, '#ffd23f', 2.5); num(p.x, p.y - 1.4, 'LEVEL UP!', '#ffd23f', 1.4); } break; }
-    case 'fx': { const [, k, x, y] = e; const col = { blink: '#c58cff', hp: '#ff7a85', mp: '#8ac0ff', forge: '#ffb05a' }[k] || '#fff'; ring(x, y, col, k === 'forge' ? 1.5 : 1.2); if (k === 'forge') burst(x, y, '#ffb05a', 14); break; }
-    case 'msg': UI.toast(e[1], e[2]); break;
-    case 'chat': UI.addChat(e[2], e[3], e[1] === G.id); break;
+    case 'dm': { const [, x, y, d, crit, by] = e; const en = nearestEnemy(x, y); if (en) en.flash = 0.08; if (settings.nums) num(x, y - 0.6, crit ? `${d}!` : d, crit ? '#ffd23f' : by === G.id ? '#ffffff' : '#b8c6ff', crit ? 1.35 : 1); if (by === G.id) sfx(crit ? 'crit' : 'hit'); break; }
+    case 'dmgp': { const [, pid, d] = e; const p = pid === G.id ? G.me : G.players.get(pid); if (p) num(p.x, p.y - 0.9, `-${d}`, '#ff5a5a', 1.1); if (pid === G.id) { hurtFlash = 0.25; shake = 0.15; sfx('hurt'); } break; }
+    case 'die': { const en = G.enemies.get(e[1]); if (en) { const m = MONSTERS[en.type]; burst(en.x, en.y, m.sh ? m.sh.col : '#ffd23f', m.boss ? 40 : 12); if (m.boss) { sfx('bossdown'); shake = 0.5; } else sfx('kill'); G.enemies.delete(e[1]); } break; }
+    case 'gold': num(e[1], e[2] - 1.1, `+${e[3]}g`, '#ffd23f', 0.9); sfx('coin'); break;
+    case 'lv': { const p = e[1] === G.id ? G.me : G.players.get(e[1]); if (p) { ring(p.x, p.y, '#ffd23f', 2.5); num(p.x, p.y - 1.4, 'LEVEL UP!', '#ffd23f', 1.4); } if (e[1] === G.id) sfx('levelup'); break; }
+    case 'fx': {
+      const [, k, x, y] = e, col = { blink: '#c58cff', hp: '#ff7a85', mp: '#8ac0ff', forge: '#ffb05a', summon: '#ff4a5a' }[k] || '#fff';
+      ring(x, y, col, k === 'forge' ? 1.5 : k === 'summon' ? 2.5 : 1.2);
+      if (k === 'forge') { burst(x, y, '#ffb05a', 14); sfx('forge'); }
+      if ((k === 'hp' || k === 'mp') && G.me && Math.hypot(x - G.me.x, y - G.me.y) < 1) sfx('potion');
+      if (k === 'blink' && G.me && Math.hypot(x - G.me.x, y - G.me.y) < 12) sfx('blink');
+      break;
+    }
+    case 'roar': sfx('roar'); shake = 0.6; break;
+    case 'pinv': sfx('bell'); UI.partyInvite(e[1], e[2]); break;
+    case 'msg': UI.toast(e[1], e[2]); if (/^Picked up|^\+ /.test(e[1])) sfx('pickup'); if (/^Salvaged/.test(e[1])) sfx('salvage'); break;
+    case 'chat': UI.addChat(e[2], e[3], e[1] === G.id, false, e[4]); if (e[1] !== G.id) sfx('chat'); break;
   }
 }
 function nearestEnemy(x, y) { let b = null, bd = 1.5; for (const en of G.enemies.values()) { const d = Math.hypot(en.x - x, en.y - y); if (d < bd) { bd = d; b = en; } } return b; }
@@ -141,6 +160,7 @@ function spawnShots(x, y, a, shots, remote) {
 }
 function skillFx(e) {
   const [, pid, k, cls, x, y, ang, tx, ty] = e, id = CLASSES[cls].id;
+  if (G.me && Math.hypot(x - G.me.x, y - G.me.y) < 14) sfx({ wizard: ['nova', 'blink'], archer: ['volley', 'rain'], knight: ['bash', 'warcry'] }[id][k - 1]);
   if (id === 'wizard' && k === 1) { spawnShots(x, y, 0, Array.from({ length: 16 }, (_, i) => ({ da: (i * PI2) / 16, bs: 13, rng: 6.5, w: 4, h: 4, r: 0.25, col: '#ffe08a', look: 'bolt3', wave: 0, pierce: false })), pid !== G.id); ring(x, y, '#ffe08a', 3); }
   if (id === 'wizard' && k === 2) { ring(tx, ty, '#c58cff', 1.4); burst(tx, ty, '#c58cff', 10); }
   if (id === 'archer' && k === 1) spawnShots(x, y, ang, [-2, -1, 0, 1, 2].map((i) => ({ da: i * 0.12, bs: 19, rng: 12, w: 9, h: 3, r: 0.22, col: '#eaffc0', look: 'arrow', wave: 0, pierce: true })), pid !== G.id);
@@ -150,6 +170,9 @@ function skillFx(e) {
 }
 
 // ---------- input ----------
+// Block native image drags and text selection (inputs excepted)
+addEventListener('dragstart', (e) => e.preventDefault());
+addEventListener('selectstart', (e) => { if (!(e.target.closest && e.target.closest('input,textarea'))) e.preventDefault(); });
 const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA'); };
 addEventListener('keydown', (e) => {
   if (!G.inGame) return;
@@ -161,7 +184,9 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ') skill(2);
   if (e.code === 'Digit1') G.send({ t: 'pot', k: 'hp' });
   if (e.code === 'Digit2') G.send({ t: 'pot', k: 'mp' });
-  if (e.code === 'KeyI' || e.code === 'KeyB') UI.toggle('w-inv');
+  if (e.code === 'KeyZ' || e.key === 'z' || e.key === 'Z') UI.toggle('w-inv');
+  if (e.code === 'KeyP') UI.toggle('w-players');
+  if (e.code === 'KeyO') UI.toggle('w-settings');
   if (e.code === 'KeyH') UI.toggle('w-help');
   if (e.code === 'KeyE') interact();
   if (e.code === 'KeyF') { G.auto = !G.auto; UI.toast(`Auto-attack ${G.auto ? 'on' : 'off'}`); }
@@ -181,6 +206,7 @@ cv.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     if (G.hoverLoot) { G.walkTo = { id: G.hoverLoot.id, x: G.hoverLoot.x, y: G.hoverLoot.y }; return; }
     if (G.hoverNpc) { interact(G.hoverNpc); return; }
+    if (G.hoverPlayer) { UI.offerInvite(G.hoverPlayer); return; }
     mouse.down = true; return;
   }
   const s = { id: e.pointerId, ox: x, oy: y, dx: 0, dy: 0 };
@@ -235,7 +261,9 @@ function update(dt) {
       else { mx = (w.x - me.x) / d; my = (w.y - me.y) / d; }
     }
     const l = Math.hypot(mx, my); if (l > 1) { mx /= l; my /= l; }
-    moveObj(me, mx * st.spd * dt, my * st.spd * dt, 0.3, solid);
+    me.slowT = Math.max(0, (me.slowT || 0) - dt);
+    const spd = st.spd * (me.slowT > 0 ? 0.55 : 1);
+    moveObj(me, mx * spd * dt, my * spd * dt, 0.3, solid);
     me.moving = l > 0;
     if (sticks.aim && Math.hypot(sticks.aim.dx, sticks.aim.dy) > 10) me.ang = Math.atan2(sticks.aim.dy, sticks.aim.dx);
     else if (!sticks.move) me.ang = Math.atan2(mouse.y - cv.height / 2, mouse.x - cv.width / 2);
@@ -245,7 +273,8 @@ function update(dt) {
     const firing = (mouse.down || G.auto || !!sticks.aim) && !inCamp(me.x, me.y) && !UI.dragging();
     if (firing && me.cd <= 0) {
       me.cd = 1 / st.rof;
-      spawnShots(me.x, me.y, me.ang, primaryShots(me.cls, st.weaponLeg, st.wt), false);
+      const shots = primaryShots(me.cls, st.weaponLeg, st.wt);
+      spawnShots(me.x, me.y, me.ang, shots, false); sfx(shots[0].look);
       G.send({ t: 'shoot', ang: +me.ang.toFixed(3) });
     }
     sendT -= dt;
@@ -256,7 +285,8 @@ function update(dt) {
   for (const [id, b] of G.ebs) {
     b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt;
     if (b.t > b.life || blocksShot(b.x, b.y) || inCamp(b.x, b.y)) { G.ebs.delete(id); continue; }
-    if (!me.dead && Math.hypot(b.x - me.x, b.y - me.y) < 0.3 + b.size * 0.04) { G.send({ t: 'hit', id }); G.ebs.delete(id); }
+    // small hitbox, like RotMG
+    if (!me.dead && Math.hypot(b.x - me.x, b.y - me.y) < 0.2 + b.size * 0.03) { G.send({ t: 'hit', id }); if (b.slow) { me.slowT = 1.6; num(me.x, me.y - 1.6, 'SLOWED', '#d8d8ff', 0.8); } G.ebs.delete(id); }
   }
   // player projectiles (visual only, the server decides hits)
   for (let i = G.pbs.length - 1; i >= 0; i--) {
@@ -269,6 +299,7 @@ function update(dt) {
   for (let i = G.aoes.length - 1; i >= 0; i--) { const a = G.aoes[i]; a.t -= dt; if (a.t <= 0) { G.aoes.splice(i, 1); burst(a.x, a.y, '#eaffc0', 18); ring(a.x, a.y, '#eaffc0', a.r); shake = 0.12; } }
   for (let i = G.fx.length - 1; i >= 0; i--) { const f = G.fx[i]; f.life -= dt; if (f.k === 'n') f.y -= dt * 1.1; if (f.k === 'p') { f.x += f.vx * dt; f.y += f.vy * dt; } if (f.life <= 0) G.fx.splice(i, 1); }
   shake = Math.max(0, shake - dt); hurtFlash = Math.max(0, hurtFlash - dt);
+  setMood([...G.enemies.values()].some((e) => MONSTERS[e.type].boss && Math.hypot(e.x - me.x, e.y - me.y) < 24) ? 'boss' : 'calm');
   UI.tick(dt);
 }
 
@@ -335,7 +366,7 @@ function render(now) {
       g.fillStyle = RCOL[it.r]; g.textAlign = 'center'; g.fillText(it.name, x, ty);
     }
   }
-  cv.style.cursor = G.hoverLoot || G.hoverNpc ? 'pointer' : 'crosshair';
+
 
   // archer rain markers
   for (const a of G.aoes) { g.strokeStyle = '#eaffc0'; g.lineWidth = SC; g.globalAlpha = 0.5 + 0.5 * Math.sin(now / 60); g.beginPath(); g.arc(ox + a.x * TS, oy + a.y * TS, a.r * TS, 0, PI2); g.stroke(); g.globalAlpha = 1; }
@@ -348,12 +379,16 @@ function render(now) {
     const dy = drawSpr(e.type, e.x, e.y, ox, oy, e.face < 0, Math.abs(Math.sin(now / 180 + e.ph)) * SC, e.flash > 0, e.elite ? 1.2 : 1);
     if (!m.boss && (e.hp < 100 || e.elite)) hpBar(ox + e.x * TS, oy + e.y * TS + SC * 4, SC * 9, e.hp / 100, '#e8414b');
     if (e.elite) label(`Champion ${m.name} ${e.lvl}`, ox + e.x * TS, dy - SC, '#8fb0ff', SC * 2.6);
+    if (m.boss) label(m.name, ox + e.x * TS, dy - SC, '#ff9a4a', SC * 3);
     if (e.stun) label('* *', ox + e.x * TS, dy - SC * 4, '#ffd23f');
   } });
+  G.hoverPlayer = null;
+  for (const [pid, p] of G.players) { if (!p.dead && Math.hypot(wm.x - p.x, wm.y - (p.y - 0.4)) < 0.6) G.hoverPlayer = { id: pid, name: p.name }; }
   for (const p of G.players.values()) ents.push({ y: p.y, f: () => {
     if (p.dead) return;
+    const mate = G.party.some((m) => m.name === p.name);
     const dy = drawSpr(CLASSES[p.cls].id, p.x, p.y, ox, oy, Math.cos(p.ang) < 0, Math.abs(Math.sin(now / 120)) * SC * 0.6);
-    label(`${p.name} ${p.lvl}`, ox + p.x * TS, dy - SC * 1.5, '#8fe8ff');
+    label(`${p.name} ${p.lvl}`, ox + p.x * TS, dy - SC * 1.5, mate ? '#7fe06a' : '#8fe8ff');
     hpBar(ox + p.x * TS, oy + p.y * TS + SC * 4, SC * 10, p.hp / 100, '#7fe06a');
     if (p.buff) { g.strokeStyle = '#ff7a5a'; g.lineWidth = 2; g.beginPath(); g.arc(ox + p.x * TS, oy + p.y * TS - SC * 3, TS * 0.6, 0, PI2); g.stroke(); }
     const said = UI.bubbles.get(p.name); if (said && now - said.t < 6000) label(said.m.slice(0, 44), ox + p.x * TS, dy - SC * 5, '#fff', SC * 3);
@@ -366,6 +401,7 @@ function render(now) {
     const said = UI.bubbles.get(me.name); if (said && now - said.t < 6000) label(said.m.slice(0, 44), ox + me.x * TS, dy - SC * 5, '#fff', SC * 3);
   } });
   ents.sort((a, b) => a.y - b.y); for (const e of ents) e.f();
+  cv.style.cursor = G.hoverLoot || G.hoverNpc || G.hoverPlayer ? 'pointer' : 'crosshair';
 
   // projectiles
   for (const b of G.pbs) {
@@ -381,7 +417,8 @@ function render(now) {
   for (const b of G.ebs.values()) {
     const x = ox + b.x * TS, y = oy + b.y * TS, s = b.size * SC;
     g.fillStyle = '#000'; g.fillRect(x - s / 2 - SC / 2, y - s / 2 - SC / 2, s + SC, s + SC);
-    g.fillStyle = b.col; g.fillRect(x - s / 2, y - s / 2, s, s); g.fillStyle = '#fff'; g.fillRect(x - SC / 2, y - SC / 2, SC, SC);
+    g.fillStyle = b.col; g.fillRect(x - s / 2, y - s / 2, s, s); g.fillStyle = b.slow ? '#8a8aa8' : '#fff';
+    if (b.slow) { g.fillRect(x - s / 2, y - SC / 4, s, SC / 2); g.fillRect(x - SC / 4, y - s / 2, SC / 2, s); } else g.fillRect(x - SC / 2, y - SC / 2, SC, SC);
   }
   for (const f of G.fx) {
     const x = ox + f.x * TS, y = oy + f.y * TS;
@@ -398,7 +435,9 @@ function drawMini() {
   mg.imageSmoothingEnabled = false; mg.drawImage(miniCv, 0, 0);
   mg.fillStyle = '#ff4a5a'; for (const e of G.enemies.values()) { const s = MONSTERS[e.type].boss ? 6 : 2; mg.fillRect(e.x - s / 2, e.y - s / 2, s, s); }
   mg.fillStyle = '#ffd23f'; for (const it of G.ground) if (it.r >= 2) mg.fillRect(it.x - 1, it.y - 1, 2, 2);
+  for (const l of LAIRS) { const alive = [...G.enemies.values()].some((e) => e.type === l.boss); mg.fillStyle = '#000'; mg.fillRect(l.x - 3, l.y - 3, 7, 7); mg.fillStyle = alive ? '#ff4a5a' : '#ff9a4a'; mg.fillRect(l.x - 2, l.y - 2, 5, 5); mg.fillStyle = '#000'; mg.fillRect(l.x - 1, l.y - 1, 1, 1); mg.fillRect(l.x + 1, l.y - 1, 1, 1); }
   mg.fillStyle = '#8fe8ff'; for (const p of G.players.values()) mg.fillRect(p.x - 2, p.y - 2, 4, 4);
+  mg.fillStyle = '#7fe06a'; for (const p of G.party) mg.fillRect(p.x - 2, p.y - 2, 4, 4);
   mg.fillStyle = '#000'; mg.fillRect(G.me.x - 3, G.me.y - 3, 6, 6); mg.fillStyle = '#fff'; mg.fillRect(G.me.x - 2, G.me.y - 2, 4, 4);
 }
 

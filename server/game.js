@@ -1,7 +1,7 @@
 // Authoritative game simulation: one shared world, shared monsters, personal loot.
-import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE_LVL, biomeAt, solid, blocksShot, inCamp, solidForMonster, moveObj } from '../shared/world.js';
+import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE_LVL, LAIRS, biomeAt, solid, blocksShot, inCamp, solidForMonster, moveObj } from '../shared/world.js';
 import {
-  TICK, MAX_LVL, POT_PRICE, SKILL2_LVL, need, CLASSES, primaryShots, MONSTERS, SPAWNS, BOSS_LVL, monsterScale,
+  TICK, MAX_LVL, POT_PRICE, SKILL2_LVL, need, CLASSES, primaryShots, MONSTERS, SPAWNS, PACKS, monsterScale,
   heroStats, armorReduce, EQ_SLOTS, slotsFor, isStack, STACKS, FORGE, SALVAGE, INV_W, INV_H, STASH_W, STASH_H,
 } from '../shared/content.js';
 import { rollDrops, starterWeapon, makeItem, makeStack, sellPrice } from './loot.js';
@@ -16,6 +16,9 @@ const r2 = (v) => Math.round(v * 100) / 100;
 const NAME_RE = /^[A-Za-z0-9 _-]{2,16}$/;
 const VIEW = 26, BULLET_VIEW = 30;
 const GROUND_LIFE = 180, DROPPED_LIFE = 300;
+// 0 at a zone's outer edge, 1 at its inner edge: monsters get tougher as you push toward the centre
+const ZONE_RING = { 1: [0.93, 0.82], 2: [0.82, 0.56], 3: [0.56, 0.3], 4: [0.3, 0.1], 5: [0.1, 0] };
+function zoneDepth(x, y, b) { const [o, i] = ZONE_RING[b] || [1, 0], d = Math.hypot(x - C, y - C) / C; return Math.max(0, Math.min(1, (o - d) / (o - i))); }
 
 export class Game {
   constructor(store) {
@@ -26,9 +29,10 @@ export class Game {
     this.pb = [];            // player projectiles
     this.aoe = [];           // delayed area attacks
     this.ground = new Map(); // ground items
+    this.parties = new Map();
+    this.lairCd = {};        // boss type -> seconds until it can respawn
     this.nid = 1;
     this.tickN = 0;
-    this.bossCd = 0;
     this.spawnT = 0;
   }
   id() { return this.nid++; }
@@ -52,7 +56,7 @@ export class Game {
         inv: { w: INV_W, h: INV_H, items: [] },
         stash: { w: STASH_W, h: STASH_H, items: [] },
       };
-      addItem(h.inv, makeStack('hp', 5));
+      addItem(h.inv, makeStack('hp', 8));
       addItem(h.inv, makeStack('mp', 3));
       this.store.put(key, h);
     }
@@ -60,7 +64,7 @@ export class Game {
     const p = {
       id: this.id(), ws, h, x: SPAWN.x + (rnd() - 0.5) * 2, y: SPAWN.y + 2, ang: 0, hp: 1, mp: 1, st: null,
       lastShot: 0, cd1: 0, cd2: 0, buff: 0, dead: false, deadT: 0, lastPosT: Date.now(), ev: [], invDirty: true,
-      chatT: 0, fullT: 0, msgs: 0, msgWindow: Date.now(),
+      chatT: 0, fullT: 0, msgs: 0, msgWindow: Date.now(), party: null, invites: new Map(), tpCd: 0,
     };
     this.refresh(p);
     p.hp = p.st.mhp; p.mp = p.st.mmp;
@@ -72,6 +76,7 @@ export class Game {
   }
   leave(p) {
     if (!this.players.has(p.id)) return;
+    this.leaveParty(p);
     this.players.delete(p.id);
     this.store.put(p.h.key, p.h);
     this.store.save();
@@ -166,7 +171,7 @@ export class Game {
     let d = b.dmg * (1 - armorReduce(p.st.def, p.h.lvl));
     if (p.buff > 0) d *= 0.5;
     d = Math.max(1, Math.round(d));
-    p.hp -= d;
+    p.hp -= d; p.hurtAt = Date.now();
     this.evNear(p.x, p.y, VIEW, ['dmgp', p.id, d]);
     if (p.hp <= 0) this.killPlayer(p, b.src);
   }
@@ -189,7 +194,63 @@ export class Game {
     const t = String(m.m || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100);
     if (!t || now - p.chatT < 700) return;
     p.chatT = now;
+    if (t.startsWith('/p ')) {
+      if (!p.party) return this.toast(p, 'You are not in a party', '#a89bc4');
+      for (const id of p.party.members) { const o = this.players.get(id); if (o) o.ev.push(['chat', p.id, p.h.name, t.slice(3), 'p']); }
+      return;
+    }
+    if (t.startsWith('/w ')) {
+      const rest = t.slice(3), o = [...this.players.values()].filter((x) => rest.toLowerCase().startsWith(x.h.key + ' ')).sort((a, b) => b.h.key.length - a.h.key.length)[0];
+      if (!o) return this.toast(p, 'Whisper who? /w Name message', '#a89bc4');
+      const msg = rest.slice(o.h.key.length + 1);
+      o.ev.push(['chat', p.id, p.h.name, msg, 'w']); if (o !== p) p.ev.push(['chat', p.id, `to ${o.h.name}`, msg, 'w']);
+      return;
+    }
     for (const o of this.players.values()) o.ev.push(['chat', p.id, p.h.name, t]);
+  }
+
+  // ---------- parties (up to 4; shared XP and loot rolls nearby; teleport to members) ----------
+  findByName(n) { n = String(n || '').trim().toLowerCase(); for (const o of this.players.values()) if (o.h.key === n) return o; return null; }
+  partyMsg(party, text, col) { for (const id of party.members) { const o = this.players.get(id); if (o) this.toast(o, text, col); } }
+  m_pinv(p, m) {
+    const t = m.id ? this.players.get(m.id | 0) : this.findByName(m.name);
+    if (!t) return this.toast(p, 'No hero by that name is online', '#a89bc4');
+    if (t === p) return;
+    if (p.party && p.party === t.party) return this.toast(p, `${t.h.name} is already in your party`, '#a89bc4');
+    if (p.party && p.party.members.size >= 4) return this.toast(p, 'Your party is full (4)', '#ff7a85');
+    t.invites.set(p.id, Date.now());
+    t.ev.push(['pinv', p.id, p.h.name]);
+    this.toast(p, `Invited ${t.h.name} to your party`, '#7fe06a');
+  }
+  m_pacc(p, m) {
+    const from = this.players.get(m.id | 0), at = p.invites.get(m.id | 0);
+    p.invites.delete(m.id | 0);
+    if (!from || !at || Date.now() - at > 60000) return this.toast(p, 'That invite expired', '#a89bc4');
+    let party = from.party;
+    if (!party) { party = { id: this.id(), members: new Set([from.id]) }; from.party = party; this.parties.set(party.id, party); }
+    if (party.members.size >= 4) return this.toast(p, 'That party is full', '#ff7a85');
+    if (p.party === party) return;
+    this.leaveParty(p);
+    party.members.add(p.id); p.party = party;
+    this.partyMsg(party, `${p.h.name} joined the party`, '#7fe06a');
+  }
+  m_pdec(p, m) { const from = this.players.get(m.id | 0); p.invites.delete(m.id | 0); if (from) this.toast(from, `${p.h.name} declined your invite`, '#a89bc4'); }
+  m_pleave(p) { if (p.party) { this.toast(p, 'You left the party', '#a89bc4'); this.leaveParty(p); } }
+  leaveParty(p) {
+    const party = p.party; if (!party) return;
+    party.members.delete(p.id); p.party = null;
+    this.partyMsg(party, `${p.h.name} left the party`, '#a89bc4');
+    if (party.members.size <= 1) { for (const id of party.members) { const o = this.players.get(id); if (o) o.party = null; } this.parties.delete(party.id); }
+  }
+  m_tp(p, m) {
+    const t = this.players.get(m.id | 0);
+    if (!t || !p.party || t.party !== p.party || t === p) return;
+    if (p.dead || t.dead) return;
+    if (p.tpCd > 0) return this.toast(p, `Teleport ready in ${Math.ceil(p.tpCd)}s`, '#a89bc4');
+    this.evNear(p.x, p.y, VIEW, ['fx', 'blink', r2(p.x), r2(p.y), 1]);
+    p.x = t.x; p.y = t.y; p.lastPosT = Date.now(); p.tpCd = 20;
+    this.send(p, { t: 'pos', x: p.x, y: p.y });
+    this.evNear(p.x, p.y, VIEW, ['fx', 'blink', r2(p.x), r2(p.y), 1]);
   }
 
   // ---------- inventory ----------
@@ -411,7 +472,9 @@ export class Game {
     e.dead = true;
     this.enemies.delete(e.id);
     this.evNear(e.x, e.y, VIEW, ['die', e.id]);
-    for (const pid of e.hitBy) {
+    const rewarded = new Set(e.hitBy);
+    for (const pid of e.hitBy) { const p = this.players.get(pid); if (p && p.party) for (const id of p.party.members) rewarded.add(id); }
+    for (const pid of rewarded) {
       const p = this.players.get(pid);
       if (!p || p.dead || dist(p, e) > 40) continue;
       p.h.kills++;
@@ -420,12 +483,12 @@ export class Game {
       p.h.gold += gold;
       p.ev.push(['gold', r2(e.x), r2(e.y), gold]);
       const drops = rollDrops(e, p.h.cls);
-      if (rnd() < 0.07 || e.def.boss) drops.push(makeStack('hp', e.def.boss ? 3 : 1));
+      if (rnd() < 0.1 || e.def.boss) drops.push(makeStack('hp', e.def.boss ? 3 : 1));
       if (rnd() < 0.05) drops.push(makeStack('mp', 1));
       for (const it of drops) this.dropGround(p, it, e.x + (rnd() - 0.5) * 1.6, e.y + (rnd() - 0.5) * 1.6, p.h.key);
       p.invDirty = true;
     }
-    if (e.def.boss) { this.bossCd = 90; this.broadcastMsg('The Hollow King has fallen!', '#ffd23f'); }
+    if (e.def.boss) { this.lairCd[e.type] = e.type === 'boss' ? 90 : 120; this.broadcastMsg(`${e.def.name} has fallen!`, '#ffd23f'); }
   }
   gainXp(p, n) {
     if (p.h.lvl >= MAX_LVL) return;
@@ -447,35 +510,42 @@ export class Game {
   }
 
   // ---------- monsters ----------
-  spawnEnemy(type, x, y, lvl, elite) {
+  spawnEnemy(type, x, y, lvl, elite, hpMul = 1, lair = null) {
     const def = MONSTERS[type], sc = monsterScale(type, lvl, elite);
-    const e = { id: this.id(), type, def, x, y, lvl, elite, hp: sc.hp, mhp: sc.hp, dmg: sc.dmg, xp: sc.xp, t: rnd() * 1.5, wt: 0, dir: rnd() * PI2, ph: rnd() * PI2, stun: 0, t1: 1, t2: 2, hitBy: new Set() };
+    sc.hp = Math.round(sc.hp * hpMul);
+    const e = { id: this.id(), type, def, x, y, lvl, elite, lair, hp: sc.hp, mhp: sc.hp, dmg: sc.dmg, xp: sc.xp, t: rnd() * 1.5, wt: 0, dir: rnd() * PI2, ph: rnd() * PI2, stun: 0, t1: 1, t2: 2, hitBy: new Set() };
     this.enemies.set(e.id, e);
     return e;
   }
   manageSpawns() {
     const plist = [...this.players.values()].filter((p) => !p.dead);
     for (const e of this.enemies.values()) {
-      if (e.def.boss) { if (!plist.some((p) => Math.hypot(p.x - C, p.y - C) < 50)) this.enemies.delete(e.id); continue; }
-      if (!plist.some((p) => dist(p, e) < 40)) this.enemies.delete(e.id);
+      const anchor = e.lair || e;
+      if (!plist.some((p) => dist(p, anchor) < (e.lair ? 50 : 40))) this.enemies.delete(e.id);
     }
-    if (this.bossCd > 0) this.bossCd -= 1;
-    const hasBoss = [...this.enemies.values()].some((e) => e.def.boss);
-    if (!hasBoss && this.bossCd <= 0 && plist.some((p) => Math.hypot(p.x - C, p.y - C) < 24)) {
-      this.spawnEnemy('boss', C + 0.5, C + 0.5, BOSS_LVL, false);
-      this.broadcastMsg('The Hollow King awakens…', '#ff4a5a');
+    for (const k in this.lairCd) if (this.lairCd[k] > 0) this.lairCd[k] -= 1;
+    // Bosses wake when a hero comes near their lair; more heroes nearby means more boss HP
+    for (const l of LAIRS) {
+      if ((this.lairCd[l.boss] || 0) > 0) continue;
+      if ([...this.enemies.values()].some((e) => e.type === l.boss)) continue;
+      const near = plist.filter((p) => dist(p, l) < 22).length;
+      if (!near) continue;
+      this.spawnEnemy(l.boss, l.x, l.y, l.lvl, false, 1 + 0.5 * (near - 1), l);
+      this.broadcastMsg(`${MONSTERS[l.boss].name} awakens…`, '#ff4a5a');
+      this.evNear(l.x, l.y, 40, ['roar', l.boss]);
     }
     if (this.enemies.size > 500) return;
     for (const p of plist) {
       let near = 0;
       for (const e of this.enemies.values()) if (dist(e, p) < 22) near++;
-      if (near >= 16) continue;
+      if (near >= 11) continue;
       for (let tries = 0; tries < 6; tries++) {
         const a = rnd() * PI2, r = 14 + rnd() * 8, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r, b = biomeAt(x, y);
-        if (solidForMonster(x, y) || !SPAWNS[b]) continue;
-        const type = pick(SPAWNS[b]), [lo, hi] = ZONE_LVL[b], lvl = lo + ((rnd() * (hi - lo + 1)) | 0);
-        const elite = rnd() < 0.08;
-        const n = elite ? 3 : type === 'slime' || type === 'bat' ? 2 + ((rnd() * 2) | 0) : 1;
+        if (solidForMonster(x, y) || !SPAWNS[b] || Math.hypot(x - SPAWN.x, y - SPAWN.y) < 14) continue;
+        const type = pick(SPAWNS[b]), [lo, hi] = ZONE_LVL[b], depth = zoneDepth(x, y, b);
+        const lvl = Math.max(lo, Math.min(hi, Math.round(lo + (hi - lo) * depth + (rnd() - 0.5))));
+        const elite = rnd() < 0.05;
+        const pk = PACKS[type], n = elite ? 3 : pk ? pk[0] + ((rnd() * (pk[1] - pk[0] + 1)) | 0) : 1;
         for (let k = 0; k < n; k++) {
           const sx = x + (rnd() - 0.5) * 2, sy = y + (rnd() - 0.5) * 2;
           if (!solidForMonster(sx, sy)) this.spawnEnemy(type, sx, sy, lvl, elite);
@@ -484,10 +554,10 @@ export class Game {
       }
     }
   }
-  eShot(e, a, bs, col, dmgMul = 1, size = 4) {
+  eShot(e, a, bs, col, dmgMul = 1, size = 4, slow = 0) {
     const b = { id: this.id(), x: e.x, y: e.y, vx: Math.cos(a) * bs, vy: Math.sin(a) * bs, t: 0, life: 9 / bs, dmg: Math.round(e.dmg * dmgMul), src: (e.elite ? 'Champion ' : '') + e.def.name };
     this.eb.set(b.id, b);
-    this.evNear(e.x, e.y, BULLET_VIEW, ['eb', b.id, r2(e.x), r2(e.y), r2(a), bs, col, size]);
+    this.evNear(e.x, e.y, BULLET_VIEW, ['eb', b.id, r2(e.x), r2(e.y), r2(a), bs, col, size, slow]);
   }
   eRing(e, n, bs, col, off = 0, mul = 1) { for (let k = 0; k < n; k++) this.eShot(e, off + (k * PI2) / n, bs, col, mul); }
   target(e, range) {
@@ -501,7 +571,7 @@ export class Game {
   updEnemy(e) {
     const d = e.def;
     if (e.stun > 0) { e.stun -= DT; return; }
-    const P = this.target(e, d.boss ? 22 : 13);
+    const P = this.target(e, d.boss ? 22 : 12);
     if (d.boss) return this.bossAI(e, P);
     let mx = 0, my = 0, dx = 0, dy = 0, dd = 99, ap = 0;
     if (P) { dx = P.x - e.x; dy = P.y - e.y; dd = Math.hypot(dx, dy) || 0.01; ap = Math.atan2(dy, dx); }
@@ -511,23 +581,67 @@ export class Game {
       if (P && dd > 3) { mx += (dx / dd) * 0.6; my += (dy / dd) * 0.6; }
     } else if (d.ai === 'chase') { if (dd > 2.5) { mx = dx / dd; my = dy / dd; } }
     else if (d.ai === 'orbit') { const o = ap + (Math.PI / 2) * (e.ph > Math.PI ? 1 : -1); mx = Math.cos(o) + (dx / dd) * (dd - 4) * 0.4; my = Math.sin(o) + (dy / dd) * (dd - 4) * 0.4; }
+    else if (d.ai === 'blink') {
+      e.wt -= DT;
+      if (e.wt <= 0) { e.wt = 3 + rnd() * 2; const a = rnd() * PI2, nx = P.x + Math.cos(a) * 4, ny = P.y + Math.sin(a) * 4; if (!solidForMonster(nx, ny)) { this.evNear(e.x, e.y, VIEW, ['fx', 'blink', r2(e.x), r2(e.y), 1]); e.x = nx; e.y = ny; } }
+      mx = Math.cos(ap + 1.57); my = Math.sin(ap + 1.57);
+    }
     else if (d.ai === 'kite') { const s = dd < 5.5 ? -1 : dd > 7 ? 1 : 0; mx = (dx / dd) * s + Math.cos(ap + 1.57) * 0.4; my = (dy / dd) * s + Math.sin(ap + 1.57) * 0.4; }
     const l = Math.max(1, Math.hypot(mx, my)), sp = d.spd * (e.elite ? 1.15 : 1);
     if (moveObj(e, (mx / l) * sp * DT, (my / l) * sp * DT, d.r * 0.8, solidForMonster)) e.dir = rnd() * PI2;
-    if (!P || dd > 11) return;
+    if (!P || dd > 9.5) return;
     e.t -= DT; if (e.t > 0) return;
     const s = d.sh; e.t = s.t * (0.85 + rnd() * 0.3) * (e.elite ? 0.8 : 1);
-    if (s.k === 'aim') for (let i = 0; i < s.n; i++) this.eShot(e, ap + (i - (s.n - 1) / 2) * s.sp, s.bs * (1 + (s.n > 3 ? i * 0.04 : 0)), s.col);
+    if (s.k === 'aim') for (let i = 0; i < s.n; i++) this.eShot(e, ap + (i - (s.n - 1) / 2) * s.sp, s.bs * (1 + (s.n > 3 ? i * 0.04 : 0)), s.col, 1, s.slow ? 5 : 4, s.slow ? 1 : 0);
     else if (s.k === 'ring') this.eRing(e, s.n, s.bs, s.col, (e.ph += 0.3));
     else { e.ph += 0.42; for (let i = 0; i < s.n; i++) this.eShot(e, e.ph + (i * PI2) / s.n, s.bs, s.col); }
   }
+  // Each boss has its own phases. f = remaining HP fraction.
   bossAI(e, P) {
-    const f = e.hp / e.mhp; e.t1 -= DT; e.t2 -= DT;
-    if (Math.hypot(e.x - C, e.y - C) > 9) { e.x += (C - e.x) * DT; e.y += (C - e.y) * DT; }
+    const f = e.hp / e.mhp; e.t1 -= DT; e.t2 -= DT; e.t3 = (e.t3 ?? 6) - DT;
+    const home = e.lair || { x: C, y: C };
+    if (Math.hypot(e.x - home.x, e.y - home.y) > 9) { e.x += (home.x - e.x) * DT; e.y += (home.y - e.y) * DT; }
     if (!P) return;
-    const dx = P.x - e.x, dy = P.y - e.y, dd = Math.hypot(dx, dy), ap = Math.atan2(dy, dx), want = f > 0.33 ? 5 : 1.5;
-    const s = dd > want ? 1 : -0.5, sp = e.def.spd * (f < 0.33 ? 1.6 : 1);
-    moveObj(e, Math.cos(ap) * s * sp * DT, Math.sin(ap) * s * sp * DT, 0.8, solidForMonster);
+    const dx = P.x - e.x, dy = P.y - e.y, dd = Math.hypot(dx, dy), ap = Math.atan2(dy, dx);
+    this['ai_' + e.type](e, P, f, ap, dd);
+  }
+  chase(e, ap, dd, want, mul = 1) { const s = dd > want ? 1 : -0.5; moveObj(e, Math.cos(ap) * s * e.def.spd * mul * DT, Math.sin(ap) * s * e.def.spd * mul * DT, 0.6, solidForMonster); }
+  summon(e, type, n) {
+    for (let i = 0; i < n; i++) { const a = rnd() * PI2, x = e.x + Math.cos(a) * 2, y = e.y + Math.sin(a) * 2; if (!solidForMonster(x, y)) this.spawnEnemy(type, x, y, e.lvl, false, 1, e.lair); }
+    this.evNear(e.x, e.y, VIEW, ['fx', 'summon', r2(e.x), r2(e.y), 1]);
+  }
+  ai_warchief(e, P, f, ap, dd) {
+    if (f > 0.5) {
+      this.chase(e, ap, dd, 4);
+      if (e.t1 <= 0) { e.t1 = 1; for (let k = -2; k <= 2; k++) this.eShot(e, ap + k * 0.16, 8, '#ffcf4a'); }
+      if (e.t3 <= 0) { e.t3 = 8; this.summon(e, 'goblin', 2); }
+    } else {
+      this.chase(e, ap, dd, 1, 1.9); // enraged charge
+      if (e.t1 <= 0) { e.t1 = 0.6; this.eRing(e, 12, 6, '#ff7a3a', (e.ph += 0.3)); }
+      if (e.t2 <= 0) { e.t2 = 1.4; for (let k = -1; k <= 1; k++) this.eShot(e, ap + k * 0.2, 10, '#ffcf4a', 1.2); }
+      if (e.t3 <= 0) { e.t3 = 10; this.summon(e, 'wolf', 3); }
+    }
+  }
+  ai_treant(e, P, f, ap, dd) {
+    this.chase(e, ap, dd, 5);
+    if (e.t1 <= 0) { e.t1 = 1.6; this.eRing(e, 18, 4.5, '#b6ff6a', (e.ph += 0.17)); }
+    if (e.t2 <= 0) { e.t2 = 0.22; e.ph2 = (e.ph2 || 0) + 0.38; for (let k = 0; k < 2; k++) this.eShot(e, e.ph2 + k * Math.PI, 3.5, '#5fb34f', 0.8, 5); }
+    if (f < 0.6 && e.t3 <= 0) { e.t3 = 3; for (let k = -1; k <= 1; k++) this.eShot(e, ap + k * 0.25, 5, '#f0f0ff', 0.6, 6, 1); }
+    if (f < 0.4 && (e.t4 = (e.t4 ?? 10) - DT) <= 0) { e.t4 = 12; this.summon(e, 'ent', 2); }
+  }
+  ai_lich(e, P, f, ap, dd) {
+    this.chase(e, ap, dd, 6);
+    if (e.t1 <= 0) { e.t1 = 0.1; e.ph += 0.21; for (let k = 0; k < 4; k++) this.eShot(e, e.ph + (k * Math.PI) / 2, 5.5, '#b04aff', 0.7); }
+    if (e.t3 <= 0) {
+      e.t3 = 4.5;
+      const a = rnd() * PI2, nx = P.x + Math.cos(a) * 5, ny = P.y + Math.sin(a) * 5;
+      if (!solidForMonster(nx, ny) && Math.hypot(nx - e.lair.x, ny - e.lair.y) < 9) { this.evNear(e.x, e.y, VIEW, ['fx', 'blink', r2(e.x), r2(e.y), 1]); e.x = nx; e.y = ny; }
+    }
+    if (f < 0.4 && e.t2 <= 0) { e.t2 = 1.4; this.eRing(e, 28, 4, '#7fe0ff'); for (let k = -2; k <= 2; k++) this.eShot(e, ap + k * 0.1, 9, '#ffffff', 1.1); }
+    if (f < 0.6 && (e.t4 = (e.t4 ?? 8) - DT) <= 0) { e.t4 = 14; this.summon(e, 'wraith', 2); }
+  }
+  ai_boss(e, P, f, ap, dd) {
+    this.chase(e, ap, dd, f > 0.33 ? 5 : 1.5, f < 0.33 ? 1.6 : 1);
     if (dd > 16) return;
     if (f > 0.66) {
       if (e.t1 <= 0) { e.t1 = 1.5; this.eRing(e, 24, 4.5, '#c58cff', (e.ph += 0.13)); }
@@ -535,6 +649,7 @@ export class Game {
     } else if (f > 0.33) {
       if (e.t1 <= 0) { e.t1 = 0.1; e.ph += 0.23; for (let k = 0; k < 4; k++) this.eShot(e, e.ph + (k * Math.PI) / 2, 5.5, '#ff4a8a', 0.8); }
       if (e.t2 <= 0) { e.t2 = 2.2; this.eRing(e, 32, 3.6, '#7fe0ff'); }
+      if (e.t3 <= 0) { e.t3 = 12; this.summon(e, 'eye', 2); }
     } else {
       if (e.t1 <= 0) { e.t1 = 0.08; e.ph += 0.31; for (let k = 0; k < 3; k++) { this.eShot(e, e.ph + (k * PI2) / 3, 6, '#ff4a5a', 0.8); this.eShot(e, -e.ph + (k * PI2) / 3, 4.5, '#ffd23f', 0.7); } }
       if (e.t2 <= 0) { e.t2 = 1.2; for (let k = -2; k <= 2; k++) this.eShot(e, ap + k * 0.14, 10, '#ffffff', 1.2); }
@@ -549,13 +664,15 @@ export class Game {
     for (const p of this.players.values()) {
       if (p.dead) {
         p.deadT -= DT;
+        p.tpCd = Math.max(0, p.tpCd - DT);
         if (p.deadT <= 0) { p.dead = false; p.hp = p.st.mhp; p.mp = p.st.mmp; p.x = SPAWN.x; p.y = SPAWN.y + 2; p.lastPosT = Date.now(); this.send(p, { t: 'pos', x: p.x, y: p.y, respawn: 1 }); }
         continue;
       }
       const camp = inCamp(p.x, p.y);
-      p.hp = Math.min(p.st.mhp, p.hp + (1 + p.h.lvl * 0.2 + (p.st.legs.includes('regen') ? p.st.mhp * 0.02 : 0) + (camp ? p.st.mhp * 0.25 : 0)) * DT);
+      const calm = Date.now() - (p.hurtAt || 0) > 4000; // out of combat for 4s: regenerate 4% per second
+      p.hp = Math.min(p.st.mhp, p.hp + (2 + p.h.lvl * 0.3 + (calm ? p.st.mhp * 0.04 : 0) + (p.st.legs.includes('regen') ? p.st.mhp * 0.02 : 0) + (camp ? p.st.mhp * 0.25 : 0)) * DT);
       p.mp = Math.min(p.st.mmp, p.mp + (p.st.mpr + p.h.lvl * 0.1 + (camp ? 20 : 0)) * DT);
-      p.cd1 = Math.max(0, p.cd1 - DT); p.cd2 = Math.max(0, p.cd2 - DT); p.buff = Math.max(0, p.buff - DT);
+      p.cd1 = Math.max(0, p.cd1 - DT); p.cd2 = Math.max(0, p.cd2 - DT); p.buff = Math.max(0, p.buff - DT); p.tpCd = Math.max(0, p.tpCd - DT);
     }
 
     for (const e of this.enemies.values()) this.updEnemy(e);
@@ -618,7 +735,11 @@ export class Game {
           gr.push([g.id, r2(g.x), r2(g.y), g.it.rarity || 0, g.it.n ? `${g.it.name} x${g.it.n}` : g.it.name, g.it.slot, g.it.kind || g.it.wt || '', g.it.tier || 0, g.it.leg || '']);
         }
         msg.gr = gr;
+        msg.pt = p.party ? [...p.party.members].filter((id) => id !== p.id).map((id) => this.players.get(id)).filter(Boolean)
+          .map((o) => [o.id, o.h.name, o.h.cls, o.h.lvl, Math.round((o.hp / o.st.mhp) * 100), r2(o.x), r2(o.y), o.dead ? 1 : 0]) : [];
+        msg.tp = Math.ceil(p.tpCd);
       }
+      if (this.tickN % (TICK * 2) === 0) msg.who = [...this.players.values()].map((o) => [o.id, o.h.name, o.h.lvl, o.h.cls, biomeAt(o.x, o.y), o.party && o.party === p.party ? 1 : 0]);
       if (p.invDirty) {
         p.invDirty = false;
         msg.inv = { inv: p.h.inv, stash: p.h.stash, eq: p.h.eq, st: p.st };

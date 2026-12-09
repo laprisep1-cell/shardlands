@@ -10,19 +10,19 @@ export const need = (l) => Math.floor(60 * Math.pow(l, 1.8));
 // ---------- classes ----------
 export const CLASSES = [
   {
-    id: 'wizard', name: 'Wizard', hp: 110, hpL: 12, mp: 120, mpL: 6, def: 0, spd: 5.4, rof: 5, bs: 15, rng: 8.5, col: '#c58cff',
+    id: 'wizard', name: 'Wizard', hp: 140, hpL: 14, mp: 120, mpL: 6, def: 0, spd: 5.4, rof: 5, bs: 15, rng: 8.5, col: '#c58cff',
     desc: 'Twin waving bolts from afar.',
     s1: { name: 'Nova', cost: 30, cd: 1, desc: 'Burst of 16 bolts all around you.' },
     s2: { name: 'Blink', cost: 25, cd: 3, desc: 'Teleport up to 6 tiles toward the cursor.' },
   },
   {
-    id: 'archer', name: 'Archer', hp: 130, hpL: 14, mp: 90, mpL: 5, def: 3, spd: 5.2, rof: 3.2, bs: 17, rng: 10.5, col: '#a5f07a',
+    id: 'archer', name: 'Archer', hp: 160, hpL: 16, mp: 90, mpL: 5, def: 3, spd: 5.2, rof: 3.2, bs: 17, rng: 10.5, col: '#a5f07a',
     desc: 'Long piercing arrows.',
     s1: { name: 'Volley', cost: 25, cd: 0.8, desc: 'Five piercing arrows in a fan.' },
     s2: { name: 'Arrow Rain', cost: 40, cd: 4, desc: 'Arrows crash down on the cursor area.' },
   },
   {
-    id: 'knight', name: 'Knight', hp: 190, hpL: 20, mp: 80, mpL: 4, def: 10, spd: 4.8, rof: 4.2, bs: 12, rng: 4.6, col: '#ffd27a',
+    id: 'knight', name: 'Knight', hp: 220, hpL: 22, mp: 80, mpL: 4, def: 10, spd: 4.8, rof: 4.2, bs: 12, rng: 4.6, col: '#ffd27a',
     desc: 'Tough, short heavy slashes.',
     s1: { name: 'Shield Bash', cost: 30, cd: 1.5, desc: 'Stun and smash everything near you.' },
     s2: { name: 'War Cry', cost: 40, cd: 10, desc: 'Heal 25% and take half damage for 5s.' },
@@ -69,30 +69,46 @@ export function primaryShots(cls, leg, wt) {
     }
   }
   // class baseline multipliers keep each class's primary roughly balanced
-  const base = [1, 1.3, 1.6][cls];
+  const base = [1, 1.75, 1.6][cls]; // archer fires slower single shots, so each hits harder
   for (const o of out) o.mult *= base * W.dmg;
   return out;
 }
 
 // ---------- monsters ----------
 export const MONSTERS = {
-  slime: { name: 'Bog Slime', hp: 40, spd: 1.4, xp: 8, r: 0.4, dmg: 9, ai: 'wander', gold: 2, sh: { t: 1.6, k: 'aim', n: 1, sp: 0, bs: 5, col: '#7dff6a' } },
-  goblin: { name: 'Goblin Raider', hp: 70, spd: 2.4, xp: 14, r: 0.4, dmg: 12, ai: 'chase', gold: 4, sh: { t: 1.3, k: 'aim', n: 3, sp: 0.25, bs: 6.5, col: '#ffcf4a' } },
-  bat: { name: 'Dusk Bat', hp: 55, spd: 4, xp: 18, r: 0.35, dmg: 14, ai: 'orbit', gold: 4, sh: { t: 0.9, k: 'aim', n: 1, sp: 0, bs: 9, col: '#ff5fd2' } },
+  slime: { name: 'Bog Slime', hp: 40, spd: 1.4, xp: 8, r: 0.4, dmg: 9, ai: 'wander', gold: 2, sh: { t: 2, k: 'aim', n: 1, sp: 0, bs: 5, col: '#7dff6a' } },
+  goblin: { name: 'Goblin Raider', hp: 70, spd: 2.2, xp: 14, r: 0.4, dmg: 12, ai: 'chase', gold: 4, sh: { t: 1.6, k: 'aim', n: 3, sp: 0.25, bs: 6.5, col: '#ffcf4a' } },
+  bat: { name: 'Dusk Bat', hp: 55, spd: 3.6, xp: 18, r: 0.35, dmg: 13, ai: 'orbit', gold: 4, sh: { t: 1.2, k: 'aim', n: 1, sp: 0, bs: 9, col: '#ff5fd2' } },
   ent: { name: 'Old Ent', hp: 220, spd: 0.9, xp: 40, r: 0.45, dmg: 18, ai: 'chase', gold: 9, sh: { t: 2, k: 'ring', n: 10, bs: 5, col: '#b6ff6a' } },
   skel: { name: 'Bone Mage', hp: 150, spd: 2, xp: 40, r: 0.4, dmg: 20, ai: 'kite', gold: 8, sh: { t: 1.6, k: 'aim', n: 5, sp: 0.1, bs: 8, col: '#e8f0ff' } },
   eye: { name: 'Watcher', hp: 300, spd: 1.6, xp: 70, r: 0.45, dmg: 22, ai: 'orbit', gold: 14, sh: { t: 0.13, k: 'spiral', n: 3, bs: 6, col: '#ff4a5a' } },
-  boss: { name: 'The Hollow King', hp: 2600, spd: 1.3, xp: 900, r: 1, dmg: 26, ai: 'boss', gold: 400, boss: true },
+  crab: { name: 'Sand Crab', hp: 45, spd: 1.6, xp: 8, r: 0.4, dmg: 8, ai: 'wander', gold: 2, sh: { t: 1.9, k: 'aim', n: 2, sp: 0.35, bs: 5.5, col: '#ff8a5a' } },
+  wolf: { name: 'Dire Wolf', hp: 60, spd: 3.2, xp: 15, r: 0.4, dmg: 10, ai: 'chase', gold: 4, sh: { t: 1.5, k: 'aim', n: 1, sp: 0, bs: 8, col: '#d8d8e8' } },
+  spider: { name: 'Webspinner', hp: 110, spd: 2.6, xp: 30, r: 0.4, dmg: 15, ai: 'kite', gold: 7, sh: { t: 1.5, k: 'aim', n: 3, sp: 0.3, bs: 5, col: '#f0f0ff', slow: 1 } },
+  wraith: { name: 'Wraith', hp: 220, spd: 2.2, xp: 60, r: 0.4, dmg: 22, ai: 'blink', gold: 12, sh: { t: 1.2, k: 'ring', n: 6, bs: 6.5, col: '#9a7aff' } },
+  golem: { name: 'Rune Golem', hp: 520, spd: 1, xp: 90, r: 0.5, dmg: 26, ai: 'chase', gold: 18, sh: { t: 2.2, k: 'ring', n: 16, bs: 4.5, col: '#7fe0ff' } },
+  // Zone bosses live in lairs (see LAIRS in world.js); the Hollow King holds the throne.
+  warchief: { name: 'Grukk the Warchief', hp: 1400, spd: 1.8, xp: 300, r: 0.7, dmg: 14, ai: 'boss', gold: 120, boss: true },
+  treant: { name: 'Elder Treant', hp: 2400, spd: 0.8, xp: 500, r: 0.8, dmg: 17, ai: 'boss', gold: 200, boss: true },
+  lich: { name: 'Lich of Ash', hp: 3200, spd: 1.6, xp: 800, r: 0.7, dmg: 21, ai: 'boss', gold: 300, boss: true },
+  boss: { name: 'The Hollow King', hp: 4500, spd: 1.3, xp: 1500, r: 1, dmg: 26, ai: 'boss', gold: 500, boss: true },
 };
-export const SPAWNS = { 1: ['slime'], 2: ['slime', 'goblin', 'goblin'], 3: ['bat', 'ent', 'goblin', 'skel'], 4: ['eye', 'skel', 'eye'], 5: ['eye', 'skel'] };
+export const SPAWNS = {
+  1: ['slime', 'crab', 'crab'],
+  2: ['slime', 'goblin', 'goblin', 'wolf', 'wolf'],
+  3: ['bat', 'ent', 'goblin', 'skel', 'spider', 'spider'],
+  4: ['eye', 'skel', 'eye', 'wraith', 'golem'],
+  5: ['eye', 'skel', 'wraith', 'golem'],
+};
+export const PACKS = { slime: [2, 3], crab: [2, 2], bat: [2, 3], wolf: [2, 3], spider: [1, 2] };
 export const BOSS_LVL = 28;
 
 export function monsterScale(type, lvl, elite) {
   const m = MONSTERS[type];
   const e = elite ? 1 : 0;
   return {
-    hp: Math.round(m.hp * (1 + (lvl - 1) * 0.3) * (1 + e * 1.5)),
-    dmg: Math.round(m.dmg * (1 + (lvl - 1) * 0.11) * (1 + e * 0.25)),
+    hp: Math.round(m.hp * (1 + (lvl - 1) * 0.28) * (1 + e * 1.5)),
+    dmg: Math.round(m.dmg * 0.8 * (1 + (lvl - 1) * 0.09) * (1 + e * 0.2)),
     xp: Math.round(m.xp * (1 + (lvl - 1) * 0.3) * (1 + e * 1.5)),
   };
 }

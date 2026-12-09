@@ -58,7 +58,8 @@ export function rollDrops(e, heroCls) {
   const out = [];
   const ilvl = e.lvl;
   if (e.def.boss) {
-    for (let i = 0; i < 3; i++) out.push(makeItem(rollSlot(), ilvl, heroCls, rnd() < 0.3 ? 3 : 2));
+    const king = e.type === 'boss', n = king ? 3 : 2, legChance = king ? 0.3 : 0.15;
+    for (let i = 0; i < n; i++) out.push(makeItem(rollSlot(), ilvl, heroCls, rnd() < legChance ? 3 : 2));
     return out;
   }
   const boost = e.elite ? 1.2 : 0;

@@ -27,6 +27,10 @@ All art is drawn in code: 8-bit sprites for characters and monsters, plus a sepa
   - Tooltips compare an item against what you're wearing (DPS, life, armor and so on).
   - Right-click to equip or drink, Shift + right-click to salvage, Ctrl + click to move to the stash. Drag an item onto the world to drop it for another player to pick up, which is how trading works.
 - **Camp NPCs.** Pella sells potions and buys your loot. Borin salvages items into materials and reforges them, rerolling their stats. The stash chest keeps your items safe.
+- **Parties (up to 4).** Click a hero or use `/invite name`. Party members nearby share XP and each get their own loot. You get party frames, `/p` party chat, `/w` whispers, and a teleport-to-member button.
+- **Boss lairs.** Grukk the Warchief (Lowlands, level 8), the Elder Treant (Midlands, 15), the Lich of Ash (Godlands, 24) and the Hollow King (the throne, 28). Each has its own attack phases and summons, and gets more health when more heroes are nearby. Lairs are marked on the minimap.
+- **Monsters by zone:** slimes and crabs, goblins and wolf packs, bats, ents, webspinners (their webs slow you) and bone mages, then watchers, blinking wraiths and rune golems. Monster level rises the deeper you go into each zone.
+- **Sound and music.** Every sound effect is synthesized, and each weapon family has its own sound. There are two music tracks, a calm one and a boss track. The settings menu has toggles for music, sound effects and damage numbers, plus a volume slider.
 - **Saved heroes.** Characters are saved on the server and tied to a secret token stored in your browser. Death is softcore: you lose 10% of your gold and respawn at camp.
 
 ## Run it locally
@@ -42,11 +46,17 @@ Open http://localhost:8080. To play together on your network, have friends open 
 
 `npm run dev` restarts the server when files change. `npm test` runs a headless two-player test that covers joining, chat, combat, XP, loot, inventory moves, sorting, salvage and saving.
 
+## Play it
+
+- **GitHub Pages:** https://laprisep1-cell.github.io/shardlands/ connects to the online realm on Render. If that server can't be reached, it falls back to a solo realm that runs entirely in your browser.
+- **Server:** https://shardlands-15ts.onrender.com. Render's free plan sleeps when nobody is playing, so the first visit can take up to a minute to wake it.
+
 ## Put it online
 
 The game is a single Node process that serves the page and the WebSocket, so most Node hosts work as-is.
 
-- **Render (free):** New → Blueprint → pick this repo. It uses `render.yaml`.
+- **Render (free):** New → Blueprint → pick this repo. It uses `render.yaml`. Then put the server's `wss://…/ws` address in `public/js/config.js` so the GitHub Pages build connects to it.
+- **GitHub Pages:** every push to `main` runs `.github/workflows/pages.yml`, which builds `dist/` (`npm run build:pages`) and publishes it to the `gh-pages` branch.
 - **Railway / Fly.io / a VPS:** run `npm install` and `npm start`. The server listens on `$PORT` (default 8080).
 
 Heroes are saved to `data/players.json`. Set `DATA_FILE=/path/on/a/persistent/disk/players.json` on hosts where the disk is wiped on redeploy (Render's free tier is one).
@@ -59,7 +69,7 @@ Heroes are saved to `data/players.json`. Set `DATA_FILE=/path/on/a/persistent/di
 | Aim, attack | mouse, hold left button (F toggles auto-attack) | right thumb |
 | Skill 1 / Skill 2 | right-click or Space / Q | skill buttons |
 | Potions | 1 / 2 | potion buttons |
-| Inventory, help | I, H | buttons |
+| Inventory, players & party, settings, help | Z, P, O, H | buttons |
 | Talk to NPC, pick up loot | E, or click them | tap |
 | Chat | Enter | — |
 
