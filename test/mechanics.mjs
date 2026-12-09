@@ -36,7 +36,7 @@ p.x=WAYPOINTS[2].x; p.y=WAYPOINTS[2].y; g.tick(); ok(p.h.wps.includes('mid'),'wa
 g.handle(p,{t:'wp',id:'camp'}); ok(Math.abs(p.y-(WAYPOINTS[0].y+1.2))<0.01,'waypoint travel to camp');
 // elite affixes & treasure goblin
 p.x=WAYPOINTS[1].x; p.y=WAYPOINTS[1].y;
-g.spawnPack('wolf',p.x+5,p.y,5,true,3); const el=[...g.enemies.values()].filter(e=>e.elite);
+g.spawnPack('wolf',p.x+5,p.y,5,true,8); const el=[...g.enemies.values()].filter(e=>e.elite && e.type==='wolf');
 ok(el.length>=2 && el.every(e=>e.affName===el[0].affName),'champion pack shares affixes: '+el[0].affName);
 const gob=g.spawnEnemy('tgoblin',p.x+3,p.y,5,false); const x0=gob.x;
 for(let i=0;i<20;i++) g.tick(); ok(Math.hypot(gob.x-p.x,gob.y-p.y)>3,'goblin flees');
@@ -54,4 +54,37 @@ ok(!g.event,'event completed after waves');
 // leaderboard
 store.data.tess=p.h; g.updateLeaderboard(); ok(g.lb[0][0]==='Tess','leaderboard lists hero');
 // snapshot shape
-g.tickN=4; g.snapshot(); const s=out.filter(m=>m.t==='s').pop(); ok(s.me.length===14 && Array.isArray(s.sh) && 'evt' in s,'snapshot carries new fields');
+g.tickN=4; g.snapshot(); const s=out.filter(m=>m.t==='s').pop(); ok(s.me.length>=15 && Array.isArray(s.sh) && 'evt' in s,'snapshot carries new fields');
+
+// ---------- endgame batch ----------
+{
+  const { NPCS: N2, RIFTS } = await import('../shared/world.js');
+  const { PARA_XP } = await import('../shared/content.js');
+  const q = g.join({ readyState: 1, send() {} }, { name: 'Rook', token: 'r'.repeat(20), cls: 0 });
+  q.h.gold = 99999; q.h.lvl = 30; g.refresh(q);
+  // paragon
+  g.gainXp(q, PARA_XP * 2 + 5); ok(q.h.para === 2, 'paragon levels past 30');
+  // rift
+  q.x = N2.rift.x; q.y = N2.rift.y; g.handle(q, { t: 'rift', tier: 1 });
+  ok(q.rift && RIFTS.some((a) => Math.hypot(a.x - q.x, a.y - q.y) < 3), 'rift opens and teleports');
+  for (let i = 0; i < 25; i++) g.tick();
+  ok([...g.enemies.values()].some((e) => e.rift === q.rift), 'rift spawns monsters');
+  let guard = 0;
+  while (q.rift && q.rift.state === 'run' && guard++ < 400) { for (const e of [...g.enemies.values()]) if (e.rift === q.rift) { e.hp = 1; g.hurtEnemy(e, q, 1); } g.manageRifts(); }
+  ok(q.rift && q.rift.state === 'guardian', 'progress bar fills and guardian appears');
+  const gd = g.enemies.get(q.rift.guardian); gd.hp = 1; g.hurtEnemy(gd, q, 1);
+  ok(q.h.riftMax === 1, 'clearing in time unlocks tier 2');
+  g.handle(q, { t: 'riftleave' }); ok(!q.rift && g.rifts.size === 0, 'leaving closes the rift');
+  // pets
+  q.x = N2.merchant.x; q.y = N2.merchant.y; g.handle(q, { t: 'buypet', k: 'owl' }); ok(q.h.pet === 'owl', 'buy a pet');
+  const pot = makeStack('hp', 1); g.dropGround(q, pot, q.x + 5, q.y, q.h.key); const before = q.h.inv.items.filter((i) => i.kind === 'hp').reduce((n, i) => n + i.n, 0);
+  for (let i = 0; i < 12; i++) g.tick();
+  ok(q.h.inv.items.filter((i) => i.kind === 'hp').reduce((n, i) => n + i.n, 0) === before + 1, 'pet picks up loot at range');
+  // socket punching
+  const amu = makeItem('amulet', 20, 0, 2); amu.sockets = 0; addItem(q.h.inv, amu); addItem(q.h.inv, makeStack('ember', 3));
+  q.x = N2.smith.x; q.y = N2.smith.y; g.handle(q, { t: 'punch', id: amu.id }); ok(amu.sockets === 1, 'smith punches a socket');
+  g.handle(q, { t: 'punch', id: amu.id }); ok(amu.sockets === 1, 'amulets cap at 1 socket');
+  // achievements & titles
+  q.h.kills = 600; g.checkAch(q); ok(q.h.ach.includes('slayer') && q.h.ach.includes('max'), 'achievements unlock');
+  g.handle(q, { t: 'title', id: 'slayer' }); ok(q.h.title === 'the Slayer', 'title equipped');
+}

@@ -69,6 +69,7 @@ function onRaw(ev) { let m; try { m = JSON.parse(ev.data); } catch { return; } o
 export function join(name, cls, mode) {
   G.mode = mode;
   pendingJoin = { t: 'join', name, cls, token: tokenFor(name) };
+  if (mode === 'online') { const bk = store.get('shard.bk.' + name.toLowerCase(), null); if (bk) pendingJoin.backup = bk; }
   store.set('shard.last.' + mode, name.toLowerCase());
   if (mode === 'solo') { if (!localWs) localWs = startLocal(onRaw); G.ws = localWs; G.send(pendingJoin); }
   else { G.ws = onlineWs; if (G.online) G.send(pendingJoin); }
@@ -84,18 +85,19 @@ function onMsg(m) {
   }
   if (m.t === 'pos') { if (G.me) { G.me.x = m.x; G.me.y = m.y; } if (m.respawn) { G.me.dead = false; UI.closeDialog(); } return; }
   if (m.t === 'dead') { sfx('death'); G.me.dead = true; UI.dialog('You died', `Slain by ${m.by}. Lost ${m.lost} gold. Respawning at camp…`, null, null); return; }
+  if (m.t === 'backup') { if (G.mode === 'online') store.set('shard.bk.' + m.key, { data: m.data, sig: m.sig }); return; }
   if (m.t === 's') return onSnap(m);
 }
 
 function onSnap(m) {
   const seen = new Set();
   for (const a of m.pl) {
-    const [id, x, y, ang, cls, lvl, hp, name, dead, buff] = a;
+    const [id, x, y, ang, cls, lvl, hp, name, dead, buff, pet, title] = a;
     seen.add(id);
-    if (id === G.id) { G.me.lvl = lvl; G.me.buff = buff; continue; }
+    if (id === G.id) { G.me.lvl = lvl; G.me.buff = buff; G.me.pet = pet; G.me.title = title; continue; }
     let p = G.players.get(id);
     if (!p) { p = { x, y }; G.players.set(id, p); }
-    Object.assign(p, { tx: x, ty: y, ang, cls, lvl, hp, name, dead, buff });
+    Object.assign(p, { tx: x, ty: y, ang, cls, lvl, hp, name, dead, buff, pet, title });
   }
   for (const id of G.players.keys()) if (!seen.has(id)) G.players.delete(id);
   const seenE = new Set();
@@ -118,11 +120,12 @@ function onSnap(m) {
   }
   if (m.pt) { G.party = m.pt.map(([id, name, cls, lvl, hp, x, y, dead]) => ({ id, name, cls, lvl, hp, x, y, dead })); G.tpCd = m.tp || 0; UI.renderParty(); }
   if (m.who) { G.who = m.who.map(([id, name, lvl, cls, b, party]) => ({ id, name, lvl, cls, zone: ZONE[b] || '', party })); UI.renderPlayers(); }
-  if (m.inv) { const had = !!G.inv; G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; Object.assign(G.hero, { attr: m.inv.attr, wps: m.inv.wps, bounties: m.inv.bounties }); UI.renderInventory(); UI.renderPanels(); if (had) UI.invChanged(); }
+  if (m.inv) { const had = !!G.inv; G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; Object.assign(G.hero, { attr: m.inv.attr, wps: m.inv.wps, bounties: m.inv.bounties, para: m.inv.para, riftMax: m.inv.riftMax, pets: m.inv.pets, pet: m.inv.pet, ach: m.inv.ach, title: m.inv.title }); UI.renderInventory(); UI.renderPanels(); if (had) UI.invChanged(); }
   if (m.bf) G.buffs = m.bf;
   if (m.sh) G.shrineReady = m.sh;
   if ('evt' in m) G.event = m.evt ? { x: m.evt[0], y: m.evt[1], state: m.evt[2], wave: m.evt[3], waves: m.evt[4], left: m.evt[5], zone: m.evt[6], t: m.evt[7] } : null;
   if (m.lb) { G.lb = m.lb; UI.renderPlayers(); }
+  if ('rift' in m) G.rift = m.rift ? { tier: m.rift[0], progress: m.rift[1], state: m.rift[2], left: m.rift[3], doneT: m.rift[4], members: m.rift[5] } : null;
   for (const e of m.ev) onEvent(e);
 }
 
@@ -156,6 +159,8 @@ function onEvent(e) {
     case 'goblin': sfx('goblin'); break;
     case 'bounty': sfx('bounty'); break;
     case 'wpfound': sfx('waypoint'); break;
+    case 'riftin': sfx('waypoint'); shake = 0.3; break;
+    case 'ach': sfx('levelup'); break;
     case 'roar': sfx('roar'); shake = 0.6; break;
     case 'pinv': sfx('bell'); UI.partyInvite(e[1], e[2]); break;
     case 'msg': UI.toast(e[1], e[2]); if (/^Picked up|^\+ /.test(e[1])) sfx('pickup'); if (/^Salvaged/.test(e[1])) sfx('salvage'); break;
@@ -361,6 +366,15 @@ function label(t, x, y, col, size) {
 }
 function hpBar(x, y, w, f, col) { g.fillStyle = '#000'; g.fillRect(x - w / 2 - 1, y - 1, w + 2, SC + 2); g.fillStyle = '#3a1018'; g.fillRect(x - w / 2, y, w, SC); g.fillStyle = col; g.fillRect(x - w / 2, y, w * clamp(f, 0, 1), SC); }
 
+// Pets trail behind their owner; titles sit under the feet
+function drawPet(o, ox, oy, now) {
+  if (!o.pet || o.dead) return;
+  const tx = o.x - (o.face || (Math.cos(o.ang || 0) < 0 ? -1 : 1)) * 0.9, ty = o.y + 0.35;
+  if (o.px === undefined || Math.hypot(o.px - tx, o.py - ty) > 8) { o.px = tx; o.py = ty; }
+  o.px += (tx - o.px) * 0.08; o.py += (ty - o.py) * 0.08;
+  drawSpr(o.pet, o.px, o.py, ox, oy, tx < o.px, Math.abs(Math.sin(now / 150)) * SC * 0.7, false, 0.6);
+}
+function drawTitle(o, ox, oy) { if (o.title) label(o.title, ox + o.x * TS, oy + o.y * TS + SC * 9, '#ffb05a', SC * 2.4); }
 let camT = 0;
 function render(now) {
   const W = cv.width, H = cv.height; g.imageSmoothingEnabled = false;
@@ -463,19 +477,21 @@ function render(now) {
     if (p.dead) return;
     const mate = G.party.some((m) => m.name === p.name);
     const dy = drawSpr(CLASSES[p.cls].id, p.x, p.y, ox, oy, Math.cos(p.ang) < 0, Math.abs(Math.sin(now / 120)) * SC * 0.6);
-    label(`${p.name} ${p.lvl}`, ox + p.x * TS, dy - SC * 1.5, mate ? '#7fe06a' : '#8fe8ff');
+    label(`${p.name} ${p.lvl}`, ox + p.x * TS, dy - SC * 1.5, mate ? '#7fe06a' : '#8fe8ff'); drawTitle(p, ox, oy);
     hpBar(ox + p.x * TS, oy + p.y * TS + SC * 4, SC * 10, p.hp / 100, '#7fe06a');
     if (p.buff) { g.strokeStyle = '#ff7a5a'; g.lineWidth = 2; g.beginPath(); g.arc(ox + p.x * TS, oy + p.y * TS - SC * 3, TS * 0.6, 0, PI2); g.stroke(); }
     const said = UI.bubbles.get(p.name); if (said && now - said.t < 6000) label(said.m.slice(0, 44), ox + p.x * TS, dy - SC * 5, '#fff', SC * 3);
   } });
   if (G.me && !G.me.dead) ents.push({ y: G.me.y, f: () => {
     const me = G.me, dy = drawSpr(CLASSES[me.cls].id, me.x, me.y, ox, oy, me.face < 0, me.moving ? Math.abs(Math.sin(now / 90)) * SC : 0);
-    label(me.name, ox + me.x * TS, dy - SC * 1.5, '#ffd23f');
+    label(me.name, ox + me.x * TS, dy - SC * 1.5, '#ffd23f'); drawTitle(me, ox, oy);
     if (G.meArr && G.meArr[13]) { g.strokeStyle = '#ffd27a'; g.lineWidth = SC; g.beginPath(); g.arc(ox + me.x * TS, oy + me.y * TS - SC * 3, TS * 1.4, now / 60, now / 60 + 4); g.stroke(); }
     if (G.meArr) hpBar(ox + me.x * TS, oy + me.y * TS + SC * 4, SC * 10, G.meArr[0] / G.meArr[1], '#7fe06a');
     if (me.buff) { g.strokeStyle = '#ff7a5a'; g.lineWidth = 2; g.beginPath(); g.arc(ox + me.x * TS, oy + me.y * TS - SC * 3, TS * 0.6, 0, PI2); g.stroke(); }
     const said = UI.bubbles.get(me.name); if (said && now - said.t < 6000) label(said.m.slice(0, 44), ox + me.x * TS, dy - SC * 5, '#fff', SC * 3);
   } });
+  for (const p of G.players.values()) ents.push({ y: (p.py ?? p.y) - 0.01, f: () => drawPet(p, ox, oy, now) });
+  if (G.me) ents.push({ y: (G.me.py ?? G.me.y) - 0.01, f: () => drawPet(G.me, ox, oy, now) });
   ents.sort((a, b) => a.y - b.y); for (const e of ents) e.f();
   cv.style.cursor = G.hoverLoot || G.hoverNpc || G.hoverPlayer ? 'pointer' : 'crosshair';
 
@@ -531,5 +547,6 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 UI.init(G, { join, skill, interact, lastHero, nearWaypoint, zoneAt: (x, y) => ZONE[biomeAt(x, y)] || '' });
+if (qs.has('debug')) window.shard = { G, interact }; // test hook, only with ?debug in the URL
 connectOnline();
 requestAnimationFrame(loop);

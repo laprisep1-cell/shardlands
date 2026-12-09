@@ -45,6 +45,11 @@ All art is drawn in code: 8-bit sprites for characters and monsters, plus a sepa
 - **Gambling.** Pella sells mystery items for any slot, with better odds than normal drops.
 - **Hall of Heroes.** A top-10 leaderboard in the Players window.
 - **New monsters:** tusked boars that charge, harpies and fire imps.
+- **Shard Rifts.** The Rift Obelisk in camp opens a timed dungeon in a sealed crystal arena. Slay monsters to fill the bar, then defeat a Rift Guardian, which is one of the four bosses scaled to the tier. Clear it within 5 minutes to unlock the next tier. Monster level, health and loot all climb with the tier. Your party comes with you, and four rifts can run at once.
+- **Paragon levels.** Past level 30, XP keeps filling Paragon levels, and each one gives +1 attribute point.
+- **Pets.** Pella sells a Shard Cat, Lantern Owl and Pet Slime. Your pet follows you and picks up potions, gems and materials. Each pet reaches further than the last.
+- **Socket punching.** Borin adds sockets to weapons (up to 2), chest armor (3), helms (1) and amulets (1) for Hollow Ember and gold.
+- **Achievements and titles.** There are 16 achievements, including boss kills, rift tiers, goblins, meteors, gambling, jewelcrafting and Paragon. Each one unlocks a title you can wear under your name, plus 250 gold.
 - **Saved heroes.** Characters are saved on the server and tied to a secret token stored in your browser. Death is softcore: you lose 10% of your gold and respawn at camp.
 
 ## Run it locally
@@ -73,7 +78,7 @@ The game is a single Node process that serves the page and the WebSocket, so mos
 - **GitHub Pages:** every push to `main` runs `.github/workflows/pages.yml`, which builds `dist/` (`npm run build:pages`) and publishes it to the `gh-pages` branch.
 - **Railway / Fly.io / a VPS:** run `npm install` and `npm start`. The server listens on `$PORT` (default 8080).
 
-Heroes are saved to `data/players.json`. Set `DATA_FILE=/path/on/a/persistent/disk/players.json` on hosts where the disk is wiped on redeploy (Render's free tier is one).
+Heroes are saved to `data/players.json`. On hosts that wipe the disk on every deploy, like Render's free tier, heroes survive anyway: the server sends each browser a copy of its hero signed with `HERO_SECRET`, and a hero the server no longer has gets restored from that copy on the next login. Edited copies are rejected because only the server knows the secret. `render.yaml` generates the secret once and keeps it. You can also point `DATA_FILE` at a persistent disk.
 
 ## Controls
 
@@ -85,7 +90,7 @@ Heroes are saved to `data/players.json`. Set `DATA_FILE=/path/on/a/persistent/di
 | Potions | 1 / 2 | potion buttons |
 | Skill 3 (level 12) | R | skill button |
 | Inventory, character, bounties, players & party, settings, help | Tab, C, B, P, O, H | buttons |
-| Pick up loot, talk to NPCs | E, or click them | tap |
+| Pick up loot, talk to NPCs, travel at a waypoint | E, or click them | tap |
 | Chat | Enter | — |
 
 ## How it's built

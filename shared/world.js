@@ -5,9 +5,9 @@ export const SEED = 48271;
 export const N = 200;              // map is N x N tiles
 export const C = N / 2;            // centre (the Hollow Throne)
 
-export const WATER = 0, SAND = 1, GRASS = 2, FOREST = 3, GOD = 4, ARENA = 5, TREE = 6, ROCK = 7, CAMP = 8;
+export const WATER = 0, SAND = 1, GRASS = 2, FOREST = 3, GOD = 4, ARENA = 5, TREE = 6, ROCK = 7, CAMP = 8, RIFT = 9;
 
-export const ZONE = { 0: 'Sea', 1: 'Beach', 2: 'Lowlands', 3: 'Midlands', 4: 'Godlands', 5: 'Hollow Throne', 8: 'Camp' };
+export const ZONE = { 0: 'Sea', 1: 'Beach', 2: 'Lowlands', 3: 'Midlands', 4: 'Godlands', 5: 'Hollow Throne', 8: 'Camp', 9: 'Shard Rift' };
 // Monster level range per biome [min, max]
 export const ZONE_LVL = { 1: [1, 3], 2: [3, 8], 3: [8, 15], 4: [15, 24], 5: [24, 27] };
 
@@ -33,6 +33,7 @@ export const NPCS = {
   merchant: { x: SPAWN.x - 3, y: SPAWN.y - 0.5, name: 'Pella the Merchant' },
   smith: { x: SPAWN.x + 3, y: SPAWN.y - 0.5, name: 'Borin the Smith' },
   stash: { x: SPAWN.x, y: SPAWN.y - 3, name: 'Stash' },
+  rift: { x: SPAWN.x - 2.5, y: SPAWN.y + 2.8, name: 'Rift Obelisk' },
 };
 export const NPC_RANGE = 2.6;
 
@@ -107,6 +108,15 @@ export const WAYPOINTS = [
   { id: 'god', name: 'Godlands Spire', ...ringPoint(4.45, 0.23) },
   { id: 'throne', name: 'Throne Gate', ...ringPoint(0.2, 0.13) },
 ];
+// Shard Rift arenas: four sealed islands of crystal out in the corners of the sea
+export const RIFTS = [[22, 22], [178, 22], [22, 178], [178, 178]].map(([x, y], id) => ({ id, x: x + 0.5, y: y + 0.5 }));
+for (const r of RIFTS) for (let y = -13; y <= 13; y++) for (let x = -13; x <= 13; x++) {
+  const d = Math.hypot(x, y) + (hash(x + r.x, y) - 0.5) * 1.5;
+  if (d > 12.5) continue;
+  const i = ((r.y | 0) + y) * N + (r.x | 0) + x;
+  biome[i] = RIFT;
+  tiles[i] = d > 3 && hash(x * 7 + r.id, y * 3) < 0.05 ? ROCK : RIFT;
+}
 for (const sh of SHRINES) clearAt(sh.x, sh.y, 1, GRASS);
 for (const w of WAYPOINTS) if (w.id !== 'camp') clearAt(w.x, w.y, 2, GRASS);
 
@@ -116,6 +126,7 @@ export const solid = (x, y) => { const t = tileAt(x, y); return t === WATER || t
 export const blocksShot = (x, y) => { const t = tileAt(x, y); return t === TREE || t === ROCK; };
 export const inCamp = (x, y) => tileAt(x, y) === CAMP;
 export const solidForMonster = (x, y) => solid(x, y) || inCamp(x, y);
+export const inRift = (x, y) => tileAt(x, y) === RIFT;
 
 // Axis-separated circle-ish movement against a blocking test. Returns true if blocked.
 export function moveObj(o, dx, dy, r, blk) {

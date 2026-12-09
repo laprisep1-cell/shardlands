@@ -7,3 +7,7 @@ services:
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /healthz
+    envVars:
+      # Signs hero backups kept in browsers so heroes survive redeploys (generated once, kept)
+      - key: HERO_SECRET
+        generateValue: true

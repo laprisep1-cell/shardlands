@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import crypto from 'node:crypto';
 import { Game } from './game.js';
 import { Store } from './store.js';
 import { TICK } from '../shared/content.js';
@@ -33,8 +34,14 @@ const server = http.createServer((req, res) => {
 });
 
 const store = new Store(DATA);
-const game = new Game(store, { eventDelay: Number(process.env.EVENT_DELAY) || 0 });
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
+// HERO_SECRET signs hero backups kept in players' browsers. Keep it stable across deploys
+// (render.yaml generates one). Without it, backups are disabled.
+const SECRET = process.env.HERO_SECRET || '';
+const sign = (data) => crypto.createHmac('sha256', SECRET).update(data).digest('hex');
+const verify = (data, sig) => typeof sig === 'string' && sig.length === 64 && crypto.timingSafeEqual(Buffer.from(sign(data), 'hex'), Buffer.from(sig, 'hex'));
+const game = new Game(store, { eventDelay: Number(process.env.EVENT_DELAY) || 0, ...(SECRET ? { sign, verify } : {}) });
+if (!SECRET) console.log('HERO_SECRET not set: browser backups disabled');
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 512 * 1024 });
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;

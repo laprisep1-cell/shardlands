@@ -1,5 +1,5 @@
 // All pixel art is drawn in code: sprites from tiny string maps, item icons from shape recipes.
-import { N, tiles, biome, hash, WATER, SAND, GRASS, FOREST, GOD, ARENA, TREE, ROCK, CAMP } from '../shared/world.js';
+import { N, tiles, biome, hash, WATER, SAND, GRASS, FOREST, GOD, ARENA, TREE, ROCK, CAMP, RIFT } from '../shared/world.js';
 
 const OUTLINE = '#100c1e';
 
@@ -31,6 +31,9 @@ const ART = {
   waypoint: ['..MMMM..', '.MbbbbM.', 'MbMbbMbM', 'MbbbbbbM', 'MbMbbMbM', '.MbbbbM.', '..MMMM..'],
   waypoint_off: ['..HHHH..', '.HKKKKH.', 'HKHKKHKH', 'HKKKKKKH', 'HKHKKHKH', '.HKKKKH.', '..HHHH..'],
   meteor: ['....b.....', '...bFb....', '...bFbb...', '..bFFbb...', '..bbFFbb..', '.bbbFFbbb.', '.bbbbFbbb.', 'bbbbbbbbbb', 'HHHHHHHHHH'],
+  rift: ['...II...', '..IppI..', '..IppI..', '..IpPI..', '.IpPPpI.', '.IPPPPI.', 'MMMMMMMM', '.MMMMMM.'],
+  cat: ['H.....H.', 'HH...HH.', 'HHHHHH..', 'HYHHYH..', '.HHHHH..', '..HHHHH.', '..H.H.HH'],
+  owl: ['.L....L.', '.LLLLLL.', 'LWYLLWYL', 'LLLOOLLL', '.LLDDLL.', '.LDDDDL.', '..Y..Y..'],
   merchant: ['..YYYY..', '.YYYYYY.', '..SESE..', '..SSSS..', '.LLLLLL.', 'LLGGGGLL', '.LLLLLL.', '..B..B..'],
   smith: ['..DDDD..', '.DDDDDD.', '.DSESED.', '..SSSS..', '.KSSSSK.', '.KKKKKK.', '.KKKKKK.', '..B..B..'],
   stash: ['........', '.DDDDDD.', 'DYDDDDYD', 'DDDDDDDD', 'YYYKYYYY', 'DDDDDDDD', 'DYDDDDYD', '.DDDDDD.'],
@@ -59,15 +62,17 @@ const SHRINE_ROWS = ['...oo...', '..oOOo..', '...oo...', '..MMMM..', '...MM...',
 const SHRINE_COL = { power: ['#ff5a3a', '#ffb09a'], swift: ['#7fe0ff', '#e0fbff'], fortune: ['#ffd23f', '#fff2b0'], wisdom: ['#c58cff', '#ecdcff'], guard: ['#7fe06a', '#d8ffcc'], off: ['#4a4a5a', '#6a6a7a'] };
 function mkPal(rows, extra) { const save = { ...PAL }; Object.assign(PAL, extra); const c = mk(rows); for (const k in extra) PAL[k] = save[k]; return c; }
 for (const k in SHRINE_COL) SPR['shrine_' + k] = mkPal(SHRINE_ROWS, { O: SHRINE_COL[k][0], o: SHRINE_COL[k][1] });
+SPR.slimey = mkPal(ART.slime, { G: '#4aa8ff', g: '#8ac0ff' });
 
 // ---------- world map (pre-rendered, 8px per tile) ----------
-const COLS = { 0: [0x2b5c9c, 0x4a86cc, 0x24508a], 1: [0xe6cc8a, 0xd6b66e, 0xf3e0a8], 2: [0x5c9e3f, 0x4c8a34, 0x74b850], 3: [0x3a7337, 0x2e612d, 0x478743], 4: [0x4a4559, 0x3b3648, 0x5b566c], 5: [0x2a2132, 0x342840, 0x8a2b3a], 8: [0x9a6a3d, 0x7d532d, 0xab7a4a] };
+const COLS = { 0: [0x2b5c9c, 0x4a86cc, 0x24508a], 1: [0xe6cc8a, 0xd6b66e, 0xf3e0a8], 2: [0x5c9e3f, 0x4c8a34, 0x74b850], 3: [0x3a7337, 0x2e612d, 0x478743], 4: [0x4a4559, 0x3b3648, 0x5b566c], 5: [0x2a2132, 0x342840, 0x8a2b3a], 8: [0x9a6a3d, 0x7d532d, 0xab7a4a], 9: [0x2a1640, 0x3a2058, 0xb07aff] };
 const TREEP = ['..gGGg..', '.gGGGGg.', 'gGGhGGGg', 'gGhGGGGg', '.gGGGGg.', '..gddg..', '...dd...', '...dd...'], TREEC = { g: 0x1d4f20, G: 0x2e7a2d, h: 0x55a347, d: 0x6b4a2b };
 const ROCKP = ['........', '..kkkk..', '.kRRrRk.', 'kRRRRRrk', 'kRrRRRRk', 'kRRRRRRk', '.kkkkkk.', '........'], ROCKC = { R: 0x8a8698, r: 0xb3afc2, k: 0x26232e };
 function basePix(b, x, y, i, j) {
   const c = COLS[b], h = hash(x * 8 + i, y * 8 + j);
   if (b === WATER) return j === ((x * 3 + y) & 7) && ((i + x * 5) & 7) < 3 ? c[1] : h < 0.05 ? c[2] : c[0];
   if (b === CAMP) return j === 0 || j === 4 || ((i + (j < 4 ? x * 3 : x * 5 + 4)) & 7) === 0 ? c[1] : h < 0.12 ? c[2] : c[0];
+  if (b === RIFT) { if (((i + x * 3) & 7) === 0 && ((j + y * 5) & 7) === 0) return 0xe0c8ff; return h < 0.1 ? c[2] : ((i ^ j ^ x ^ y) & 3) === 0 ? c[1] : c[0]; }
   if (b === ARENA) return ((i >> 2) ^ (j >> 2) ^ ((x + y) & 1)) & 1 ? c[1] : hash(x, y) < 0.08 && i > 2 && i < 5 && j > 2 && j < 5 ? c[2] : c[0];
   if (b === GRASS && i === 3 && j === 3 && hash(x, y) < 0.05) return hash(y, x) < 0.5 ? 0xffe066 : 0xff8fb0;
   if (b === GOD && (i + j * 2 + x) % 11 === 0 && hash(x, y) < 0.3) return c[1];

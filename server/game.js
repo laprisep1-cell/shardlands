@@ -1,10 +1,10 @@
 // Authoritative game simulation: one shared world, shared monsters, personal loot.
-import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, ZONE_LVL, LAIRS, SHRINES, WAYPOINTS, biomeAt, solid, blocksShot, inCamp, solidForMonster, moveObj } from '../shared/world.js';
+import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, ZONE_LVL, LAIRS, SHRINES, WAYPOINTS, RIFTS, inRift, biomeAt, solid, blocksShot, inCamp, solidForMonster, moveObj } from '../shared/world.js';
 import {
   TICK, MAX_LVL, POT_PRICE, SKILL2_LVL, SKILL3_LVL, need, CLASSES, primaryShots, MONSTERS, SPAWNS, PACKS, monsterScale,
   heroStats, armorReduce, EQ_SLOTS, slotsFor, isStack, STACKS, FORGE, SALVAGE, INV_W, INV_H, STASH_W, STASH_H,
   ATTRS, pointsLeft, respecCost, ELITE_AFFIXES, SHRINE_TYPES, BUFF_TIME, RARITY_COL, SELL_MULT, combineCost, unsocketCost,
-  GAMBLE_SLOTS, gamblePrice,
+  GAMBLE_SLOTS, gamblePrice, PARA_XP, RIFT_TIME, riftLevel, riftHpMul, riftCost, PETS, MAX_SOCKETS, punchCost, ACHIEVEMENTS,
 } from '../shared/content.js';
 import { rollDrops, starterWeapon, makeItem, makeStack, sellPrice, rollCache, rollSetItem, rollGem, rollRarity } from './loot.js';
 import { addItem, findItem, removeItem, blockers, inBounds, fits, findSpot, countKind, takeKind, sortContainer } from './inventory.js';
@@ -25,6 +25,7 @@ function zoneDepth(x, y, b) { const [o, i] = ZONE_RING[b] || [1, 0], d = Math.hy
 export class Game {
   constructor(store, opts = {}) {
     this.store = store;
+    this.opts = opts;       // opts.sign / opts.verify: signed hero backups (online server only)
     this.players = new Map();
     this.enemies = new Map();
     this.eb = new Map();     // enemy bullets by id
@@ -37,6 +38,7 @@ export class Game {
     this.event = null;       // the current Shard Meteor event
     this.eventT = opts.eventDelay || 90; // seconds until the next one
     this.lb = [];            // Hall of Heroes
+    this.rifts = new Map();  // arena id -> running rift
     this.nid = 1;
     this.tickN = 0;
     this.spawnT = 0;
@@ -52,6 +54,16 @@ export class Game {
     if (token.length < 16 || token.length > 80) return this.err(ws, 'Bad session token. Reload the page.');
     const key = name.toLowerCase();
     let h = this.store.get(key);
+    // The server lost this hero (e.g. a redeploy wiped the disk): restore it from the browser's signed backup
+    if (!h && m.backup && this.opts.verify) {
+      try {
+        const { data, sig } = m.backup;
+        if (typeof data === 'string' && this.opts.verify(data, sig)) {
+          const bh = JSON.parse(data);
+          if (bh.key === key && bh.tokenHash === this.store.hash(token)) { h = bh; this.store.put(key, h); this.restored = key; }
+        }
+      } catch {}
+    }
     if (h) {
       if (h.tokenHash !== this.store.hash(token)) return this.err(ws, 'That name belongs to another hero. Pick a new name, or use Continue on the browser that created it.');
     } else {
@@ -71,12 +83,14 @@ export class Game {
     h.attr ||= { might: 0, agi: 0, vit: 0, spirit: 0 };
     h.wps ||= ['camp'];
     h.bounties ||= [];
+    h.stats ||= {}; h.stats.bosses ||= {}; for (const k of ['goblins', 'events', 'gambles', 'socketed']) h.stats[k] ||= 0;
+    h.ach ||= []; h.para ||= 0; h.pets ||= []; h.riftMax ||= 0;
     while (h.bounties.length < 3) h.bounties.push(this.genBounty(h));
     const p = {
       id: this.id(), ws, h, x: SPAWN.x + (rnd() - 0.5) * 2, y: SPAWN.y + 2, ang: 0, hp: 1, mp: 1, st: null,
       lastShot: 0, cd1: 0, cd2: 0, buff: 0, dead: false, deadT: 0, lastPosT: Date.now(), ev: [], invDirty: true,
       chatT: 0, fullT: 0, msgs: 0, msgWindow: Date.now(), party: null, invites: new Map(), tpCd: 0,
-      cd3: 0, spin: 0, spinT: 0, buffs: {}, nearWp: null,
+      cd3: 0, spin: 0, spinT: 0, buffs: {}, nearWp: null, rift: null,
     };
     this.refresh(p);
     p.hp = p.st.mhp; p.mp = p.st.mmp;
@@ -84,11 +98,14 @@ export class Game {
     ws.player = p;
     this.send(p, { t: 'welcome', id: p.id, x: p.x, y: p.y, hero: this.publicHero(h) });
     this.broadcastMsg(`${h.name} entered the realm.`, '#8fe8ff');
+    if (this.restored === key) { this.toast(p, 'Your hero was restored from this browser\'s backup.', '#7fe06a'); this.restored = null; }
+    this.backup(p);
     return p;
   }
   leave(p) {
     if (!this.players.has(p.id)) return;
     this.leaveParty(p);
+    if (p.rift) this.leaveRift(p, true);
     this.players.delete(p.id);
     this.store.put(p.h.key, p.h);
     this.store.save();
@@ -107,6 +124,12 @@ export class Game {
         }
       }
     }
+  }
+  // Send the browser a signed copy of the hero. Only the server knows the key, so it can't be edited.
+  backup(p) {
+    if (!this.opts.sign) return;
+    const data = JSON.stringify(p.h);
+    this.send(p, { t: 'backup', key: p.h.key, data, sig: this.opts.sign(data) });
   }
   publicHero(h) { const { tokenHash, ...rest } = h; return rest; }
   err(ws, m) { try { ws.send(JSON.stringify({ t: 'err', m })); } catch {} return null; }
@@ -496,7 +519,7 @@ export class Game {
     const it = il.it; it.gems ||= [];
     if (isStack(it)) return;
     if (!it.sockets || it.gems.length >= it.sockets) return this.toast(p, 'No free socket on that item', '#ff7a85');
-    it.gems.push(gl.it.kind);
+    it.gems.push(gl.it.kind); p.h.stats.socketed++;
     gl.it.n--; if (gl.it.n <= 0) removeItem(p.h.inv, gl.it);
     this.toast(p, `Socketed ${STACKS[gl.it.kind].name} into ${it.name}`, '#ffd23f');
     this.evNear(p.x, p.y, VIEW, ['fx', 'gem', r2(p.x), r2(p.y), 1]);
@@ -537,7 +560,7 @@ export class Game {
     if (p.h.gold < price) return this.toast(p, 'Not enough gold', '#ff7a85');
     const it = rnd() < 0.02 ? rollSetItem(p.h.lvl, p.h.cls) : makeItem(slot, p.h.lvl, p.h.cls, rollRarity(1.5 + p.st.mf / 100));
     if (addItem(p.h.inv, it) !== 0) return this.toast(p, 'Backpack is full', '#ff7a85');
-    p.h.gold -= price;
+    p.h.gold -= price; p.h.stats.gambles++;
     this.toast(p, `Mystery ${slot}: ${it.name}!`, RARITY_COL[it.rarity]);
     if (it.rarity >= 3) this.evNear(p.x, p.y, VIEW, ['fx', 'jackpot', r2(p.x), r2(p.y), 1]);
     p.invDirty = true;
@@ -601,7 +624,7 @@ export class Game {
     const ev = this.event, plist = [...this.players.values()].filter((p) => !p.dead);
     if (!ev) {
       if (--this.eventT > 0) return;
-      const anchor = plist.filter((p) => !inCamp(p.x, p.y) && biomeAt(p.x, p.y) !== 8)[0];
+      const anchor = plist.filter((p) => !inCamp(p.x, p.y) && !p.rift && biomeAt(p.x, p.y) !== 8)[0];
       if (!anchor) { this.eventT = 20; return; }
       for (let tries = 0; tries < 30; tries++) {
         const a = rnd() * PI2, r = 14 + rnd() * 14, x = anchor.x + Math.cos(a) * r, y = anchor.y + Math.sin(a) * r, b = biomeAt(x, y);
@@ -654,6 +677,7 @@ export class Game {
       this.toast(p, 'Shard Meteor cleansed! A cache of loot spills out.', '#ffd23f');
       p.ev.push(['bounty']);
       this.bountyProgress(p, 'event');
+      p.h.stats.events++;
     }
     this.evNear(ev.x, ev.y, 40, ['fx', 'jackpot', r2(ev.x), r2(ev.y), 1]);
     this.event = null; this.eventT = 240;
@@ -674,11 +698,143 @@ export class Game {
     }
   }
 
+  // ---------- Shard Rifts ----------
+  m_rift(p, m) {
+    if (!this.nearNpc(p, 'rift')) return this.toast(p, 'Walk to the Rift Obelisk in camp', '#a89bc4');
+    if (p.rift) return;
+    const tier = Math.max(1, Math.min(p.h.riftMax + 1, m.tier | 0 || 1)), cost = riftCost(tier);
+    if (p.h.gold < cost) return this.toast(p, `Opening tier ${tier} costs ${cost} gold`, '#ff7a85');
+    const arena = RIFTS.find((a) => !this.rifts.has(a.id));
+    if (!arena) return this.toast(p, 'All rifts are in use. Try again soon.', '#ff7a85');
+    p.h.gold -= cost;
+    const r = { arena, tier, lvl: riftLevel(tier), members: new Set(), progress: 0, state: 'run', start: Date.now(), guardian: null, doneT: 0 };
+    this.rifts.set(arena.id, r);
+    const who = [p];
+    if (p.party) for (const id of p.party.members) { const o = this.players.get(id); if (o && o !== p && !o.dead && !o.rift && this.nearNpc(o, 'rift')) who.push(o); }
+    for (const o of who) {
+      r.members.add(o.id); o.rift = r;
+      o.x = arena.x + (rnd() - 0.5) * 2; o.y = arena.y + (rnd() - 0.5) * 2; o.lastPosT = Date.now();
+      this.send(o, { t: 'pos', x: o.x, y: o.y });
+      this.toast(o, `Shard Rift tier ${tier} opened! Fill the bar, then slay the Guardian within ${RIFT_TIME / 60} minutes.`, '#c58cff');
+      o.ev.push(['riftin']);
+    }
+  }
+  m_riftleave(p) { if (p.rift) this.leaveRift(p, true); }
+  leaveRift(p, teleport) {
+    const r = p.rift; if (!r) return;
+    r.members.delete(p.id); p.rift = null;
+    if (teleport) { p.x = SPAWN.x; p.y = SPAWN.y + 2; p.lastPosT = Date.now(); this.send(p, { t: 'pos', x: p.x, y: p.y }); }
+    if (!r.members.size) this.closeRift(r);
+  }
+  closeRift(r) {
+    for (const e of [...this.enemies.values()]) if (e.rift === r) this.enemies.delete(e.id);
+    for (const id of r.members) { const p = this.players.get(id); if (p) { p.rift = null; p.x = SPAWN.x; p.y = SPAWN.y + 2; p.lastPosT = Date.now(); this.send(p, { t: 'pos', x: p.x, y: p.y }); } }
+    this.rifts.delete(r.arena.id);
+  }
+  riftKill(e) {
+    const r = e.rift;
+    if (r.state === 'run') {
+      r.progress += (e.elite ? 4 : 2.2) / Math.max(1, r.members.size * 0.6);
+      if (r.progress >= 100) {
+        r.progress = 100; r.state = 'guardian';
+        const g = this.spawnEnemy(pick(['warchief', 'treant', 'lich', 'boss']), r.arena.x, r.arena.y, r.lvl, false, riftHpMul(r.tier) * (1 + 0.5 * (r.members.size - 1)), r.arena);
+        g.rift = r; r.guardian = g.id;
+        for (const id of r.members) { const p = this.players.get(id); if (p) { this.toast(p, `The Rift Guardian ${MONSTERS[g.type].name} appears!`, '#ff4a5a'); p.ev.push(['roar', g.type]); } }
+      }
+    } else if (r.state === 'guardian' && e.id === r.guardian) this.completeRift(r);
+  }
+  completeRift(r) {
+    r.state = 'done'; r.doneT = 30;
+    const secs = (Date.now() - r.start) / 1000, inTime = secs <= RIFT_TIME;
+    for (const e of [...this.enemies.values()]) if (e.rift === r) this.enemies.delete(e.id);
+    for (const id of r.members) {
+      const p = this.players.get(id); if (!p) continue;
+      p.h.gold += 150 * r.tier; this.gainXp(p, Math.round(need(Math.min(29, r.lvl)) * 0.3));
+      for (const it of rollCache(r.lvl, p.h.cls, 3 + Math.floor(r.tier / 3), 2 + r.tier * 0.25)) this.dropGround(p, it, r.arena.x + (rnd() - 0.5) * 4, r.arena.y + (rnd() - 0.5) * 4, p.h.key);
+      const up = inTime && r.tier > p.h.riftMax;
+      if (up) p.h.riftMax = r.tier;
+      this.toast(p, `Rift tier ${r.tier} cleared in ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}${inTime ? (up ? ` · tier ${r.tier + 1} unlocked!` : '') : ' · too slow to unlock the next tier'}`, '#ffd23f');
+      p.ev.push(['bounty']); p.invDirty = true;
+    }
+    this.evNear(r.arena.x, r.arena.y, 30, ['fx', 'jackpot', r2(r.arena.x), r2(r.arena.y), 1]);
+  }
+  manageRifts() {
+    for (const r of [...this.rifts.values()]) {
+      for (const id of [...r.members]) { const p = this.players.get(id); if (!p || !inRift(p.x, p.y)) { r.members.delete(id); if (p) p.rift = null; } }
+      if (!r.members.size) { this.closeRift(r); continue; }
+      if (r.state === 'done') { if (--r.doneT <= 0) this.closeRift(r); continue; }
+      if (r.state !== 'run') continue;
+      let n = 0; for (const e of this.enemies.values()) if (e.rift === r) n++;
+      // Density grows with party size; Watchers (bullet spirals) only join from tier 6
+      const pool = (r.tier < 3 ? [...SPAWNS[2], ...SPAWNS[3]] : [...SPAWNS[3], ...SPAWNS[4]]).filter((t) => r.tier >= 6 || t !== 'eye');
+      const cap = 8 + 3 * (r.members.size - 1);
+      for (let tries = 0; n < cap && tries < 6; tries++) {
+        const a = rnd() * PI2, d = 4 + rnd() * 8, x = r.arena.x + Math.cos(a) * d, y = r.arena.y + Math.sin(a) * d;
+        if (!inRift(x, y) || solidForMonster(x, y)) continue;
+        if ([...r.members].some((id) => { const p = this.players.get(id); return p && Math.hypot(p.x - x, p.y - y) < 7; })) continue;
+        const type = pick(pool), elite = rnd() < 0.12, pk = PACKS[type], cnt = elite ? 3 : pk ? pk[0] : 1;
+        for (let k = 0; k < cnt; k++) {
+          const sx = x + (rnd() - 0.5) * 2, sy = y + (rnd() - 0.5) * 2;
+          if (!inRift(sx, sy) || solidForMonster(sx, sy)) continue;
+          const e = this.spawnEnemy(type, sx, sy, r.lvl, elite, riftHpMul(r.tier), r.arena); e.rift = r; n++;
+        }
+      }
+    }
+  }
+
+  // ---------- pets ----------
+  m_buypet(p, m) {
+    const P = PETS[m.k]; if (!P) return;
+    if (p.h.pets.includes(m.k)) { p.h.pet = m.k; p.invDirty = true; return; }
+    if (!this.nearNpc(p, 'merchant')) return this.toast(p, 'Walk to Pella the Merchant', '#a89bc4');
+    if (p.h.gold < P.price) return this.toast(p, `${P.name} costs ${P.price} gold`, '#ff7a85');
+    p.h.gold -= P.price; p.h.pets.push(m.k); p.h.pet = m.k; p.invDirty = true;
+    this.toast(p, `${P.name} joins you! It picks up potions, gems and materials.`, '#ffd23f');
+  }
+  m_pet(p, m) { p.h.pet = m.k && p.h.pets.includes(m.k) ? m.k : null; p.invDirty = true; }
+  petLoot(p) {
+    const P = PETS[p.h.pet]; if (!P || p.dead) return;
+    const range = P.range || 4;
+    for (const g of [...this.ground.values()]) if (g.owner === p.h.key && isStack(g.it) && Math.hypot(g.x - p.x, g.y - p.y) < range) this.pickup(p, g, false);
+  }
+
+  // ---------- socket punching at the smith ----------
+  m_punch(p, m) {
+    if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Walk to Borin the Smith', '#a89bc4');
+    const loc = this.locate(p, m.id); if (!loc || loc.where === 'stash' || isStack(loc.it)) return;
+    const it = loc.it, max = MAX_SOCKETS[it.slot] || 0, n = it.sockets || 0;
+    if (n >= max) return this.toast(p, max ? 'That item has all the sockets it can hold' : "That item can't hold sockets", '#ff7a85');
+    const c = punchCost(n);
+    if (countKind(p.h.inv, 'ember') < c.ember) return this.toast(p, `Needs ${c.ember} Hollow Ember`, '#ff7a85');
+    if (p.h.gold < c.gold) return this.toast(p, `Needs ${c.gold} gold`, '#ff7a85');
+    takeKind(p.h.inv, 'ember', c.ember); p.h.gold -= c.gold;
+    it.sockets = n + 1; it.gems ||= [];
+    this.toast(p, `${it.name} now has ${it.sockets} socket${it.sockets > 1 ? 's' : ''}`, '#ffd23f');
+    this.evNear(p.x, p.y, VIEW, ['fx', 'forge', r2(NPCS.smith.x), r2(NPCS.smith.y), 1]);
+    this.refresh(p);
+  }
+
+  // ---------- achievements & titles ----------
+  checkAch(p) {
+    for (const a of ACHIEVEMENTS) {
+      if (p.h.ach.includes(a.id)) continue;
+      let ok = false; try { ok = !!a.test(p.h); } catch {}
+      if (!ok) continue;
+      p.h.ach.push(a.id); p.h.gold += 250; p.invDirty = true;
+      this.toast(p, `Achievement: ${a.name}! Title unlocked: "${a.title}" · +250 gold`, '#ffd23f');
+      p.ev.push(['ach']);
+    }
+  }
+  m_title(p, m) {
+    const a = ACHIEVEMENTS.find((x) => x.id === m.id);
+    p.h.title = a && p.h.ach.includes(a.id) ? a.title : null; p.invDirty = true;
+  }
+
   // ---------- leaderboard ----------
   updateLeaderboard() {
     const all = Object.values(this.store.data || {});
     for (const p of this.players.values()) { const i = all.findIndex((h) => h.key === p.h.key); if (i >= 0) all[i] = p.h; }
-    this.lb = all.filter((h) => h && h.name).sort((a, b) => b.lvl - a.lvl || b.xp - a.xp || (b.kills || 0) - (a.kills || 0)).slice(0, 10).map((h) => [h.name, h.lvl, h.cls, h.kills || 0]);
+    this.lb = all.filter((h) => h && h.name).sort((a, b) => b.lvl - a.lvl || (b.para || 0) - (a.para || 0) || (b.riftMax || 0) - (a.riftMax || 0) || b.xp - a.xp || (b.kills || 0) - (a.kills || 0)).slice(0, 10).map((h) => [h.name, h.lvl, h.cls, h.kills || 0, h.para || 0, h.riftMax || 0]);
   }
 
   // ---------- ground loot ----------
@@ -726,6 +882,7 @@ export class Game {
     this.evNear(e.x, e.y, VIEW, ['die', e.id]);
     if (e.aff && e.aff.includes('explosive')) this.eRing(e, 16, 5, '#ff7a1a', rnd());
     if (e.def.tgob) this.broadcastMsg('A Treasure Goblin was slain! Riches spill everywhere.', '#ffd23f');
+    if (e.rift) this.riftKill(e);
     const rewarded = new Set(e.hitBy);
     for (const pid of e.hitBy) { const p = this.players.get(pid); if (p && p.party) for (const id of p.party.members) rewarded.add(id); }
     for (const pid of rewarded) {
@@ -743,16 +900,21 @@ export class Game {
       p.invDirty = true;
       this.bountyProgress(p, 'kill', e.type);
       if (e.elite) this.bountyProgress(p, 'elite');
-      if (e.def.boss) this.bountyProgress(p, 'boss', e.type);
+      if (e.def.boss) { this.bountyProgress(p, 'boss', e.type); p.h.stats.bosses[e.type] = (p.h.stats.bosses[e.type] || 0) + 1; }
+      if (e.def.tgob) p.h.stats.goblins++;
     }
-    if (e.def.boss) { this.lairCd[e.type] = e.type === 'boss' ? 90 : 120; this.broadcastMsg(`${e.def.name} has fallen!`, '#ffd23f'); }
+    if (e.def.boss && !e.rift) { this.lairCd[e.type] = e.type === 'boss' ? 90 : 120; this.broadcastMsg(`${e.def.name} has fallen!`, '#ffd23f'); }
   }
   gainXp(p, n) {
-    if (p.h.lvl >= MAX_LVL) return;
+    if (p.h.lvl >= MAX_LVL) { // Paragon: endless levels, +1 attribute point each
+      p.h.xp += n; let up = false;
+      while (p.h.xp >= PARA_XP) { p.h.xp -= PARA_XP; p.h.para++; up = true; }
+      if (up) { this.evNear(p.x, p.y, VIEW, ['lv', p.id]); this.toast(p, `Paragon ${p.h.para}! +1 attribute point`, '#ffd23f'); p.invDirty = true; }
+      return;
+    }
     p.h.xp += n;
     let up = false;
     while (p.h.lvl < MAX_LVL && p.h.xp >= need(p.h.lvl)) { p.h.xp -= need(p.h.lvl); p.h.lvl++; up = true; }
-    if (p.h.lvl >= MAX_LVL) p.h.xp = 0;
     if (up) {
       this.refresh(p); p.hp = p.st.mhp; p.mp = p.st.mmp;
       this.evNear(p.x, p.y, VIEW, ['lv', p.id]);
@@ -761,6 +923,7 @@ export class Game {
     }
   }
   killPlayer(p, src) {
+    if (p.rift) this.leaveRift(p, false);
     p.dead = true; p.deadT = 4; p.hp = 0; p.h.deaths++;
     const lost = Math.floor(p.h.gold * 0.1); p.h.gold -= lost;
     this.send(p, { t: 'dead', by: src || 'something', lost });
@@ -800,7 +963,7 @@ export class Game {
     // Bosses wake when a hero comes near their lair; more heroes nearby means more boss HP
     for (const l of LAIRS) {
       if ((this.lairCd[l.boss] || 0) > 0) continue;
-      if ([...this.enemies.values()].some((e) => e.type === l.boss)) continue;
+      if ([...this.enemies.values()].some((e) => e.type === l.boss && !e.rift)) continue;
       const near = plist.filter((p) => dist(p, l) < 22).length;
       if (!near) continue;
       this.spawnEnemy(l.boss, l.x, l.y, l.lvl, false, 1 + 0.5 * (near - 1), l);
@@ -809,6 +972,7 @@ export class Game {
     }
     if (this.enemies.size > 500) return;
     for (const p of plist) {
+      if (p.rift) continue;
       let near = 0;
       for (const e of this.enemies.values()) if (dist(e, p) < 22) near++;
       if (near >= 11) continue;
@@ -959,7 +1123,9 @@ export class Game {
   // ---------- tick ----------
   tick() {
     this.tickN++;
-    if (++this.spawnT >= TICK) { this.spawnT = 0; this.manageSpawns(); this.manageEvent(); }
+    if (++this.spawnT >= TICK) { this.spawnT = 0; this.manageSpawns(); this.manageEvent(); this.manageRifts(); }
+    if (this.tickN % 10 === 5) for (const p of this.players.values()) if (p.h.pet) this.petLoot(p);
+    if (this.tickN % (TICK * 5) === 3) for (const p of this.players.values()) this.checkAch(p);
     if (this.tickN % (TICK * 10) === 1) this.updateLeaderboard();
     this.touchShrines();
 
@@ -1031,7 +1197,7 @@ export class Game {
     }
 
     this.snapshot();
-    if (this.tickN % (TICK * 30) === 0) this.saveAll();
+    if (this.tickN % (TICK * 30) === 0) { this.saveAll(); for (const p of this.players.values()) this.backup(p); }
   }
 
   snapshot() {
@@ -1039,13 +1205,13 @@ export class Game {
     for (const p of this.players.values()) {
       const pl = [];
       for (const o of this.players.values()) if (Math.hypot(o.x - p.x, o.y - p.y) < 40) {
-        pl.push([o.id, r2(o.x), r2(o.y), r2(o.ang), o.h.cls, o.h.lvl, Math.round((o.hp / o.st.mhp) * 100), o.h.name, o.dead ? 1 : 0, o.buff > 0 ? 1 : 0]);
+        pl.push([o.id, r2(o.x), r2(o.y), r2(o.ang), o.h.cls, o.h.lvl, Math.round((o.hp / o.st.mhp) * 100), o.h.name, o.dead ? 1 : 0, o.buff > 0 ? 1 : 0, o.h.pet || '', o.h.title || '']);
       }
       const en = [];
       for (const e of this.enemies.values()) if (Math.abs(e.x - p.x) < VIEW && Math.abs(e.y - p.y) < VIEW) {
         en.push([e.id, e.type, r2(e.x), r2(e.y), Math.round((e.hp / e.mhp) * 100), e.elite ? 1 : 0, e.lvl, e.stun > 0 ? 1 : 0, e.affName || '', e.event ? 1 : 0]);
       }
-      const msg = { t: 's', pl, en, ev: p.ev, me: [Math.ceil(p.hp), p.st.mhp, Math.floor(p.mp), p.st.mmp, p.h.xp, need(p.h.lvl), p.h.lvl, p.h.gold, r2(p.cd1), r2(p.cd2), r2(p.buff), r2(p.cd3), pointsLeft(p.h), p.spin > 0 ? 1 : 0] };
+      const msg = { t: 's', pl, en, ev: p.ev, me: [Math.ceil(p.hp), p.st.mhp, Math.floor(p.mp), p.st.mmp, p.h.xp, p.h.lvl >= MAX_LVL ? PARA_XP : need(p.h.lvl), p.h.lvl, p.h.gold, r2(p.cd1), r2(p.cd2), r2(p.buff), r2(p.cd3), pointsLeft(p.h), p.spin > 0 ? 1 : 0, p.h.para] };
       if (sendGround) {
         const gr = [];
         for (const g of this.ground.values()) if (this.canSee(p, g) && Math.abs(g.x - p.x) < 20 && Math.abs(g.y - p.y) < 20) {
@@ -1058,13 +1224,15 @@ export class Game {
         msg.bf = Object.entries(p.buffs).map(([k, t]) => [k, Math.ceil(t)]);
         msg.sh = this.shrines.map((sh) => (sh.cd > 0 ? 0 : 1));
         const ev = this.event;
+        const rf = p.rift;
+        msg.rift = rf ? [rf.tier, Math.round(rf.progress), rf.state, Math.max(0, Math.ceil(RIFT_TIME - (Date.now() - rf.start) / 1000)), rf.doneT, rf.members.size] : null;
         msg.evt = ev ? [r2(ev.x), r2(ev.y), ev.state, ev.wave, ev.waves, ev.mobs.size, ZONE[ev.b], Math.ceil(ev.t)] : null;
       }
       if (this.tickN % (TICK * 10) === 2) msg.lb = this.lb;
       if (this.tickN % (TICK * 2) === 0) msg.who = [...this.players.values()].map((o) => [o.id, o.h.name, o.h.lvl, o.h.cls, biomeAt(o.x, o.y), o.party && o.party === p.party ? 1 : 0]);
       if (p.invDirty) {
         p.invDirty = false;
-        msg.inv = { inv: p.h.inv, stash: p.h.stash, eq: p.h.eq, st: p.st, attr: p.h.attr, wps: p.h.wps, bounties: p.h.bounties };
+        msg.inv = { inv: p.h.inv, stash: p.h.stash, eq: p.h.eq, st: p.st, attr: p.h.attr, wps: p.h.wps, bounties: p.h.bounties, para: p.h.para, riftMax: p.h.riftMax, pets: p.h.pets, pet: p.h.pet || null, ach: p.h.ach, title: p.h.title || null };
       }
       this.send(p, msg);
       p.ev = [];

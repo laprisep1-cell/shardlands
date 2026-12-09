@@ -26,6 +26,7 @@
 
     <div id="buffs" aria-label="Active buffs"></div>
     <div id="party"></div>
+    <section class="panel" id="rifttrack" hidden><h3 id="rifttitle">Shard Rift</h3><p id="rifttext"></p><div class="bar mp"><i id="riftbar"></i></div><div class="go"><button class="btn small" id="b-riftleave">Leave rift</button></div></section>
     <section class="panel" id="evtrack" hidden><h3 id="evtitle">Shard Meteor</h3><p id="evtext"></p><div class="bar xp"><i id="evbar"></i></div></section>
 
     <div id="rightcol">
@@ -99,6 +100,8 @@
     <div class="shoprow"><img data-pot="hp" alt=""><span>Healing Potion</span><button class="btn small" data-buy="hp" data-n="1">Buy 20g</button><button class="btn small" data-buy="hp" data-n="5">×5</button></div>
     <div class="shoprow"><img data-pot="mp" alt=""><span>Mana Potion</span><button class="btn small" data-buy="mp" data-n="1">Buy 20g</button><button class="btn small" data-buy="mp" data-n="5">×5</button></div>
     <p class="hint">While this is open, right-click items in your backpack to sell them.</p>
+    <h4 class="sect">Pets</h4>
+    <div id="pets"></div>
     <h4 class="sect">Mystery items</h4>
     <p class="hint">Pay for an unidentified item. Better odds of Rare, Legendary and Set gear than drops.</p>
     <div id="gamble"></div>
@@ -111,7 +114,7 @@
       <div id="forgeslot" class="eq"><span>Drop item</span></div>
       <div id="forgeinfo"><p class="hint">Drag an item from your backpack or doll into the slot.</p></div>
     </div>
-    <div class="go"><button class="btn" id="b-reforge" disabled>Reforge</button><button class="btn" id="b-salvage" disabled>Salvage</button><button class="btn" id="b-unsocket" hidden>Unsocket</button></div>
+    <div class="go"><button class="btn" id="b-reforge" disabled>Reforge</button><button class="btn" id="b-salvage" disabled>Salvage</button><button class="btn" id="b-unsocket" hidden>Unsocket</button><button class="btn" id="b-punch" hidden>Add socket</button></div>
     <h4 class="sect">Gems</h4>
     <div id="gemlist"><p class="hint">Bring 3 matching gems to combine them into a better one.</p></div>
     <h4 class="sect">Attributes</h4>
@@ -123,7 +126,8 @@
     <ul class="help">
       <li><kbd>WASD</kbd> move · <kbd>Mouse</kbd> aim · hold <kbd>LMB</kbd> to attack</li>
       <li><kbd>RMB</kbd> / <kbd>Space</kbd> skill 1 · <kbd>Q</kbd> skill 2 (level 5) · <kbd>R</kbd> skill 3 (level 12)</li>
-      <li><kbd>C</kbd> character &amp; attributes · <kbd>B</kbd> bounties · <kbd>E</kbd> at a waypoint stone to travel</li>
+      <li>The Rift Obelisk in camp opens timed Shard Rifts with climbing tiers. Past level 30 you earn Paragon levels.</li>
+      <li><kbd>C</kbd> character, attributes, achievements &amp; titles · <kbd>B</kbd> bounties · <kbd>E</kbd> at a waypoint stone to travel</li>
       <li>Shrines give 60s buffs. Shard Meteors crash in the world: defend them through 3 waves for a loot cache. Catch Treasure Goblins before they escape!</li>
       <li>Drag a gem onto socketed gear to socket it. Champions (blue) roll modifiers like Fast, Vampiric, Armored, Explosive, Frozen and Multishot.</li>
       <li>Boss lairs are marked on the minimap: Grukk (Lowlands), Elder Treant (Midlands), Lich of Ash (Godlands), the Hollow King (centre).</li>
@@ -149,7 +153,17 @@
     <p class="say" id="charpts">0 points to spend</p>
     <div id="attrs"></div>
     <div id="charstats"></div>
-    <p class="hint">You gain 3 points every level. Shift-click to spend 5. Borin the Smith can reset them for gold.</p>
+    <p class="hint">You gain 3 points every level, and 1 per Paragon level after 30. Shift-click to spend 5. Borin the Smith can reset them for gold.</p>
+    <h4 class="sect">Achievements &amp; titles</h4>
+    <div id="achlist"></div>
+  </section>
+
+  <section class="panel window dialog" id="w-rift" hidden>
+    <header><h3>Rift Obelisk</h3><button class="close" data-close="w-rift">Close ✕</button></header>
+    <p class="say">Step through to a sealed Shard Rift. Slay monsters to fill the bar, then defeat the Rift Guardian. Beat the clock to unlock the next tier.</p>
+    <div class="riftsel"><button class="btn" id="rt-down" aria-label="Lower tier">−</button><div><b id="rt-tier">Tier 1</b><small id="rt-info"></small></div><button class="btn" id="rt-up" aria-label="Higher tier">+</button></div>
+    <div class="go"><button class="btn" id="b-riftgo">Open rift</button></div>
+    <p class="hint">Party members standing at the obelisk come with you. Monsters scale with the tier; so does the loot.</p>
   </section>
 
   <section class="panel window dialog" id="w-bounty" hidden>

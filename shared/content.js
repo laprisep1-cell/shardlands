@@ -15,7 +15,46 @@ export const ATTRS = {
   vit: { name: 'Vitality', desc: '+10 Life per point' },
   spirit: { name: 'Spirit', desc: '+6 Mana and +0.2 Mana/sec per point' },
 };
-export const pointsLeft = (h) => Math.max(0, (h.lvl - 1) * ATTR_PER_LVL - Object.values(h.attr || {}).reduce((a, b) => a + b, 0));
+export const pointsLeft = (h) => Math.max(0, (h.lvl - 1) * ATTR_PER_LVL + (h.para || 0) - Object.values(h.attr || {}).reduce((a, b) => a + b, 0));
+// Past level 30, XP fills Paragon levels: +1 attribute point each
+export const PARA_XP = 30000;
+
+// ---------- Shard Rifts: timed dungeons with climbing tiers ----------
+export const RIFT_TIME = 300; // seconds to beat the rift to unlock the next tier
+export const riftLevel = (tier) => Math.min(60, 6 + tier * 3);
+export const riftHpMul = (tier) => 1 + tier * 0.12;
+export const riftCost = (tier) => 50 * tier;
+
+// ---------- pets: follow you and pick up potions, gems and materials ----------
+export const PETS = {
+  cat: { name: 'Shard Cat', price: 400, desc: 'A curious cat. Picks up loot within 4 tiles.' },
+  owl: { name: 'Lantern Owl', price: 900, desc: 'A wise owl. Picks up loot within 6 tiles.', range: 6 },
+  slimey: { name: 'Pet Slime', price: 1500, desc: 'A loyal slime. Picks up loot within 8 tiles.', range: 8 },
+};
+
+// ---------- socket punching ----------
+export const MAX_SOCKETS = { weapon: 2, armor: 3, helm: 1, amulet: 1 };
+export const punchCost = (n) => ({ ember: n + 1, gold: 200 * (n + 1) });
+
+// ---------- achievements & titles ----------
+export const ACHIEVEMENTS = [
+  { id: 'first', name: 'First Blood', desc: 'Slay a monster', title: 'the Fresh', test: (h) => h.kills >= 1 },
+  { id: 'slayer', name: 'Slayer', desc: 'Slay 500 monsters', title: 'the Slayer', test: (h) => h.kills >= 500 },
+  { id: 'butcher', name: 'Butcher', desc: 'Slay 5,000 monsters', title: 'the Butcher', test: (h) => h.kills >= 5000 },
+  { id: 'grukk', name: 'Goblin Bane', desc: 'Defeat Grukk the Warchief', title: 'Goblin Bane', test: (h) => h.stats.bosses.warchief },
+  { id: 'treant', name: 'Woodcutter', desc: 'Defeat the Elder Treant', title: 'the Woodcutter', test: (h) => h.stats.bosses.treant },
+  { id: 'lich', name: 'Lichbreaker', desc: 'Defeat the Lich of Ash', title: 'Lichbreaker', test: (h) => h.stats.bosses.lich },
+  { id: 'king', name: 'Kingslayer', desc: 'Defeat the Hollow King', title: 'Kingslayer', test: (h) => h.stats.bosses.boss },
+  { id: 'goblin', name: 'Lucky Catch', desc: 'Slay a Treasure Goblin', title: 'the Lucky', test: (h) => h.stats.goblins >= 1 },
+  { id: 'meteor', name: 'Starwarden', desc: 'Clear 5 Shard Meteors', title: 'Starwarden', test: (h) => h.stats.events >= 5 },
+  { id: 'rift1', name: 'Riftborn', desc: 'Clear a Shard Rift', title: 'Riftborn', test: (h) => (h.riftMax || 0) >= 1 },
+  { id: 'rift5', name: 'Riftwalker', desc: 'Clear rift tier 5 in time', title: 'the Riftwalker', test: (h) => (h.riftMax || 0) >= 5 },
+  { id: 'rift10', name: 'Rift Lord', desc: 'Clear rift tier 10 in time', title: 'Rift Lord', test: (h) => (h.riftMax || 0) >= 10 },
+  { id: 'gambler', name: 'Gambler', desc: 'Buy 20 mystery items', title: 'the Gambler', test: (h) => h.stats.gambles >= 20 },
+  { id: 'jeweler', name: 'Jeweler', desc: 'Socket 10 gems', title: 'the Jeweler', test: (h) => h.stats.socketed >= 10 },
+  { id: 'max', name: 'Ascended', desc: 'Reach level 30', title: 'the Ascended', test: (h) => h.lvl >= 30 },
+  { id: 'para10', name: 'Eternal', desc: 'Reach Paragon 10', title: 'the Eternal', test: (h) => (h.para || 0) >= 10 },
+];
 export const respecCost = (lvl) => 25 * lvl;
 
 export const need = (l) => Math.floor(60 * Math.pow(l, 1.8));
