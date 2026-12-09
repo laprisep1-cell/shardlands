@@ -137,13 +137,14 @@ export function itemSize(it) {
 }
 
 // Stackable goods: potions and crafting materials
+export const STACK_MAX = 9; // every stackable (potions, materials) stacks to 9
 export const STACKS = {
-  hp: { slot: 'potion', name: 'Healing Potion', max: 20, desc: 'Restores 40% Life. Hotkey 1.' },
-  mp: { slot: 'potion', name: 'Mana Potion', max: 20, desc: 'Restores 50% Mana. Hotkey 2.' },
-  dust: { slot: 'mat', name: 'Shard Dust', max: 50, rarity: 0, desc: 'Salvaged from Normal items. Imbues Normal items into Magic.' },
-  arcane: { slot: 'mat', name: 'Arcane Essence', max: 50, rarity: 1, desc: 'Salvaged from Magic items. Reforges Magic items.' },
-  crystal: { slot: 'mat', name: 'Rare Crystal', max: 50, rarity: 2, desc: 'Salvaged from Rare items. Reforges Rare items.' },
-  ember: { slot: 'mat', name: 'Hollow Ember', max: 50, rarity: 3, desc: 'Salvaged from Legendary items. Reforges Legendary items.' },
+  hp: { slot: 'potion', name: 'Healing Potion', max: STACK_MAX, desc: 'Restores 40% Life. Hotkey 1.' },
+  mp: { slot: 'potion', name: 'Mana Potion', max: STACK_MAX, desc: 'Restores 50% Mana. Hotkey 2.' },
+  dust: { slot: 'mat', name: 'Shard Dust', max: STACK_MAX, rarity: 0, desc: 'Salvaged from Normal items. Imbues Normal items into Magic.' },
+  arcane: { slot: 'mat', name: 'Arcane Essence', max: STACK_MAX, rarity: 1, desc: 'Salvaged from Magic items. Reforges Magic items.' },
+  crystal: { slot: 'mat', name: 'Rare Crystal', max: STACK_MAX, rarity: 2, desc: 'Salvaged from Rare items. Reforges Rare items.' },
+  ember: { slot: 'mat', name: 'Hollow Ember', max: STACK_MAX, rarity: 3, desc: 'Salvaged from Legendary items. Reforges Legendary items.' },
 };
 export const isStack = (it) => it.slot === 'potion' || it.slot === 'mat';
 

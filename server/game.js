@@ -61,6 +61,7 @@ export class Game {
       this.store.put(key, h);
     }
     for (const o of this.players.values()) if (o.h.key === key) return this.err(ws, 'That hero is already in the world.');
+    this.splitStacks(h);
     const p = {
       id: this.id(), ws, h, x: SPAWN.x + (rnd() - 0.5) * 2, y: SPAWN.y + 2, ang: 0, hp: 1, mp: 1, st: null,
       lastShot: 0, cd1: 0, cd2: 0, buff: 0, dead: false, deadT: 0, lastPosT: Date.now(), ev: [], invDirty: true,
@@ -81,6 +82,20 @@ export class Game {
     this.store.put(p.h.key, p.h);
     this.store.save();
     this.broadcastMsg(`${p.h.name} left.`, '#a89bc4');
+  }
+  // Older saves may hold stacks above the current max: split them into extra stacks where they fit
+  splitStacks(h) {
+    for (const c of [h.inv, h.stash]) {
+      for (const it of c.items.filter((o) => isStack(o) && o.n > STACKS[o.kind].max)) {
+        const max = STACKS[it.kind].max;
+        while (it.n > max) {
+          const extra = makeStack(it.kind, Math.min(max, it.n - max)), n = extra.n;
+          const spot = findSpot(c, extra);
+          if (!spot) break;
+          extra.gx = spot.x; extra.gy = spot.y; c.items.push(extra); it.n -= n;
+        }
+      }
+    }
   }
   publicHero(h) { const { tokenHash, ...rest } = h; return rest; }
   err(ws, m) { try { ws.send(JSON.stringify({ t: 'err', m })); } catch {} return null; }
@@ -406,7 +421,7 @@ export class Game {
   }
   m_buy(p, m) {
     if (!this.nearNpc(p, 'merchant')) return this.toast(p, 'Walk to Pella the Merchant', '#a89bc4');
-    const kind = m.k === 'mp' ? 'mp' : 'hp', qty = Math.max(1, Math.min(10, m.n | 0 || 1)), cost = POT_PRICE * qty;
+    const kind = m.k === 'mp' ? 'mp' : 'hp', qty = Math.max(1, Math.min(STACKS[kind].max, m.n | 0 || 1)), cost = POT_PRICE * qty;
     if (p.h.gold < cost) return this.toast(p, 'Not enough gold', '#ff7a85');
     const left = addItem(p.h.inv, makeStack(kind, qty));
     const bought = qty - left;
