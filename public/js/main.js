@@ -178,13 +178,14 @@ addEventListener('keydown', (e) => {
   if (!G.inGame) return;
   if (e.key === 'Enter' && !typing()) { e.preventDefault(); $('chatin').focus(); return; }
   if (e.key === 'Escape') { if (typing()) document.activeElement.blur(); else UI.closeAll(); return; }
+  if (e.key === 'Tab') { e.preventDefault(); if (!typing()) UI.toggle('w-inv'); return; }
   if (typing()) return;
   keys[e.code] = true;
   if (e.code === 'Space') { e.preventDefault(); skill(1); }
   if (e.code === 'KeyQ') skill(2);
   if (e.code === 'Digit1') G.send({ t: 'pot', k: 'hp' });
   if (e.code === 'Digit2') G.send({ t: 'pot', k: 'mp' });
-  if (e.code === 'KeyZ' || e.key === 'z' || e.key === 'Z') UI.toggle('w-inv');
+
   if (e.code === 'KeyP') UI.toggle('w-players');
   if (e.code === 'KeyO') UI.toggle('w-settings');
   if (e.code === 'KeyH') UI.toggle('w-help');

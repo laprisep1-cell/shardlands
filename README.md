@@ -69,7 +69,7 @@ Heroes are saved to `data/players.json`. Set `DATA_FILE=/path/on/a/persistent/di
 | Aim, attack | mouse, hold left button (F toggles auto-attack) | right thumb |
 | Skill 1 / Skill 2 | right-click or Space / Q | skill buttons |
 | Potions | 1 / 2 | potion buttons |
-| Inventory, players & party, settings, help | Z, P, O, H | buttons |
+| Inventory, players & party, settings, help | Tab, P, O, H | buttons |
 | Pick up loot, talk to NPCs | E, or click them | tap |
 | Chat | Enter | — |
 
