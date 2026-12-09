@@ -1,0 +1,246 @@
+// Game content shared by server and client: classes, skills, monsters, items, stat math.
+
+export const TICK = 20;          // server ticks per second
+export const MAX_LVL = 30;
+export const POT_PRICE = 20;
+export const SKILL2_LVL = 5;
+
+export const need = (l) => Math.floor(60 * Math.pow(l, 1.8));
+
+// ---------- classes ----------
+export const CLASSES = [
+  {
+    id: 'wizard', name: 'Wizard', hp: 110, hpL: 12, mp: 120, mpL: 6, def: 0, spd: 5.4, rof: 5, bs: 15, rng: 8.5, col: '#c58cff',
+    desc: 'Twin waving bolts from afar.',
+    s1: { name: 'Nova', cost: 30, cd: 1, desc: 'Burst of 16 bolts all around you.' },
+    s2: { name: 'Blink', cost: 25, cd: 3, desc: 'Teleport up to 6 tiles toward the cursor.' },
+  },
+  {
+    id: 'archer', name: 'Archer', hp: 130, hpL: 14, mp: 90, mpL: 5, def: 3, spd: 5.2, rof: 3.2, bs: 17, rng: 10.5, col: '#a5f07a',
+    desc: 'Long piercing arrows.',
+    s1: { name: 'Volley', cost: 25, cd: 0.8, desc: 'Five piercing arrows in a fan.' },
+    s2: { name: 'Arrow Rain', cost: 40, cd: 4, desc: 'Arrows crash down on the cursor area.' },
+  },
+  {
+    id: 'knight', name: 'Knight', hp: 190, hpL: 20, mp: 80, mpL: 4, def: 10, spd: 4.8, rof: 4.2, bs: 12, rng: 4.6, col: '#ffd27a',
+    desc: 'Tough, short heavy slashes.',
+    s1: { name: 'Shield Bash', cost: 30, cd: 1.5, desc: 'Stun and smash everything near you.' },
+    s2: { name: 'War Cry', cost: 40, cd: 10, desc: 'Heal 25% and take half damage for 5s.' },
+  },
+];
+
+// Weapon families. Each class has three, each with its own feel and icon.
+// dmg/rof/rng are multipliers on the class baseline; shot sets the projectile look.
+export const WEAPONS = {
+  staff: { cls: 0, size: [1, 3], dmg: 1, rof: 1, rng: 1, names: ['Twig Staff', 'Oak Staff', 'Runed Staff', 'Astral Staff'], desc: 'Twin waving bolts' },
+  wand: { cls: 0, size: [1, 2], dmg: 0.62, rof: 1.5, rng: 0.85, names: ['Bone Wand', 'Crystal Wand', 'Hex Wand', 'Void Wand'], desc: 'Fast, light sparks' },
+  orb: { cls: 0, size: [2, 2], dmg: 1.45, rof: 0.7, rng: 1.1, names: ['Glass Orb', 'Storm Orb', 'Ember Orb', 'Star Orb'], desc: 'Slow, heavy spheres that pierce' },
+  bow: { cls: 1, size: [2, 3], dmg: 1, rof: 1, rng: 1, names: ['Short Bow', 'Hunter Bow', 'War Bow', 'Star Bow'], desc: 'Long piercing arrows' },
+  crossbow: { cls: 1, size: [2, 2], dmg: 1.7, rof: 0.6, rng: 1.15, names: ['Light Crossbow', 'Arbalest', 'Siege Crossbow', 'Star Repeater'], desc: 'Slow, brutal bolts' },
+  knives: { cls: 1, size: [1, 2], dmg: 0.45, rof: 1.6, rng: 0.75, names: ['Iron Darts', 'Steel Knives', 'Shadow Fangs', 'Star Shards'], desc: 'Fans of three spinning blades' },
+  sword: { cls: 2, size: [1, 3], dmg: 1, rof: 1, rng: 1, names: ['Rusty Blade', 'Broadsword', 'Knight Blade', 'Kingsword'], desc: 'Balanced slashes' },
+  axe: { cls: 2, size: [2, 3], dmg: 1.55, rof: 0.7, rng: 0.9, names: ['Hatchet', 'Battle Axe', 'Great Axe', 'Star Cleaver'], desc: 'Slow cleaves that pierce' },
+  hammer: { cls: 2, size: [2, 3], dmg: 1.3, rof: 0.8, rng: 1, names: ['Club', 'War Hammer', 'Maul', 'Star Hammer'], desc: 'Huge shockwaves' },
+};
+export const WEAPON_KEYS = Object.keys(WEAPONS);
+export const weaponsFor = (cls) => WEAPON_KEYS.filter((k) => WEAPONS[k].cls === cls);
+export const STARTER_WEAPON = ['staff', 'bow', 'sword'];
+
+// Projectiles fired by one primary attack. Server and client both use this so visuals match hits.
+export function primaryShots(cls, leg, wt) {
+  const k = CLASSES[cls];
+  const W = WEAPONS[wt] || WEAPONS[STARTER_WEAPON[cls]];
+  const multi = leg === 'multishot';
+  const pierceAll = leg === 'pierce';
+  const angles = multi ? [-0.2, 0, 0.2] : [0];
+  const rng = k.rng * W.rng;
+  const out = [];
+  for (const da of angles) {
+    switch (wt) {
+      case 'wand': out.push({ da, bs: 19, rng, mult: 1, w: 2, h: 2, r: 0.18, wave: 0, pierce: pierceAll, col: '#e9c8ff', look: 'spark' }); break;
+      case 'orb': out.push({ da, bs: 9, rng, mult: 1, w: 5, h: 5, r: 0.38, wave: 0, pierce: true, col: '#7fd8ff', look: 'orb' }); break;
+      case 'crossbow': out.push({ da, bs: 22, rng, mult: 1, w: 8, h: 2, r: 0.2, wave: 0, pierce: true, col: '#ffe7a8', look: 'bolt' }); break;
+      case 'knives': for (const s of [-0.16, 0, 0.16]) out.push({ da: da + s, bs: 16, rng, mult: 1, w: 3, h: 3, r: 0.2, wave: 0, pierce: pierceAll, col: '#d8e4ef', look: 'knife' }); break;
+      case 'axe': out.push({ da, bs: 10, rng, mult: 1, w: 4, h: 10, r: 0.42, wave: 0, pierce: true, col: '#ff9a6a', look: 'slash' }); break;
+      case 'hammer': out.push({ da, bs: 9, rng, mult: 1, w: 5, h: 12, r: 0.55, wave: 0, pierce: pierceAll, col: '#ffd27a', look: 'wave' }); break;
+      case 'bow': out.push({ da, bs: k.bs, rng, mult: 1, w: 7, h: 2, r: 0.2, wave: 0, pierce: true, col: k.col, look: 'arrow' }); break;
+      case 'sword': out.push({ da, bs: k.bs, rng, mult: 1, w: 3, h: 8, r: 0.35, wave: 0, pierce: pierceAll, col: k.col, look: 'slash' }); break;
+      default: for (const w of [-1, 1]) out.push({ da, bs: k.bs, rng, mult: 0.6, w: 3, h: 3, r: 0.2, wave: w, pierce: pierceAll, col: k.col, look: 'bolt3' });
+    }
+  }
+  // class baseline multipliers keep each class's primary roughly balanced
+  const base = [1, 1.3, 1.6][cls];
+  for (const o of out) o.mult *= base * W.dmg;
+  return out;
+}
+
+// ---------- monsters ----------
+export const MONSTERS = {
+  slime: { name: 'Bog Slime', hp: 40, spd: 1.4, xp: 8, r: 0.4, dmg: 9, ai: 'wander', gold: 2, sh: { t: 1.6, k: 'aim', n: 1, sp: 0, bs: 5, col: '#7dff6a' } },
+  goblin: { name: 'Goblin Raider', hp: 70, spd: 2.4, xp: 14, r: 0.4, dmg: 12, ai: 'chase', gold: 4, sh: { t: 1.3, k: 'aim', n: 3, sp: 0.25, bs: 6.5, col: '#ffcf4a' } },
+  bat: { name: 'Dusk Bat', hp: 55, spd: 4, xp: 18, r: 0.35, dmg: 14, ai: 'orbit', gold: 4, sh: { t: 0.9, k: 'aim', n: 1, sp: 0, bs: 9, col: '#ff5fd2' } },
+  ent: { name: 'Old Ent', hp: 220, spd: 0.9, xp: 40, r: 0.45, dmg: 18, ai: 'chase', gold: 9, sh: { t: 2, k: 'ring', n: 10, bs: 5, col: '#b6ff6a' } },
+  skel: { name: 'Bone Mage', hp: 150, spd: 2, xp: 40, r: 0.4, dmg: 20, ai: 'kite', gold: 8, sh: { t: 1.6, k: 'aim', n: 5, sp: 0.1, bs: 8, col: '#e8f0ff' } },
+  eye: { name: 'Watcher', hp: 300, spd: 1.6, xp: 70, r: 0.45, dmg: 22, ai: 'orbit', gold: 14, sh: { t: 0.13, k: 'spiral', n: 3, bs: 6, col: '#ff4a5a' } },
+  boss: { name: 'The Hollow King', hp: 2600, spd: 1.3, xp: 900, r: 1, dmg: 26, ai: 'boss', gold: 400, boss: true },
+};
+export const SPAWNS = { 1: ['slime'], 2: ['slime', 'goblin', 'goblin'], 3: ['bat', 'ent', 'goblin', 'skel'], 4: ['eye', 'skel', 'eye'], 5: ['eye', 'skel'] };
+export const BOSS_LVL = 28;
+
+export function monsterScale(type, lvl, elite) {
+  const m = MONSTERS[type];
+  const e = elite ? 1 : 0;
+  return {
+    hp: Math.round(m.hp * (1 + (lvl - 1) * 0.3) * (1 + e * 1.5)),
+    dmg: Math.round(m.dmg * (1 + (lvl - 1) * 0.11) * (1 + e * 0.25)),
+    xp: Math.round(m.xp * (1 + (lvl - 1) * 0.3) * (1 + e * 1.5)),
+  };
+}
+
+// ---------- items ----------
+// Equipment slots on the hero doll. Rings fit either ring slot.
+export const EQ_SLOTS = ['weapon', 'helm', 'armor', 'gloves', 'boots', 'belt', 'amulet', 'ring1', 'ring2'];
+export const GEAR_TYPES = ['weapon', 'helm', 'armor', 'gloves', 'boots', 'belt', 'amulet', 'ring'];
+export const slotsFor = (type) => (type === 'ring' ? ['ring1', 'ring2'] : EQ_SLOTS.includes(type) ? [type] : []);
+export const RARITY = ['Normal', 'Magic', 'Rare', 'Legendary'];
+export const RARITY_COL = ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'];
+
+export const INV_W = 10, INV_H = 6;     // backpack grid
+export const STASH_W = 10, STASH_H = 8; // camp stash grid
+
+// Grid footprint [w, h] of an item in cells (Diablo II style tetris inventory)
+export function itemSize(it) {
+  switch (it.slot) {
+    case 'weapon': return (WEAPONS[it.wt] || WEAPONS.sword).size;
+    default: {
+      const g = GEAR[it.slot] && GEAR[it.slot][it.wt];
+      if (g) return g.size;
+      return it.slot === 'armor' ? [2, 3] : it.slot === 'belt' ? [2, 1] : ['helm', 'gloves', 'boots'].includes(it.slot) ? [2, 2] : [1, 1];
+    }
+  }
+}
+
+// Stackable goods: potions and crafting materials
+export const STACKS = {
+  hp: { slot: 'potion', name: 'Healing Potion', max: 20, desc: 'Restores 40% Life. Hotkey 1.' },
+  mp: { slot: 'potion', name: 'Mana Potion', max: 20, desc: 'Restores 50% Mana. Hotkey 2.' },
+  dust: { slot: 'mat', name: 'Shard Dust', max: 50, rarity: 0, desc: 'Salvaged from Normal items. Imbues Normal items into Magic.' },
+  arcane: { slot: 'mat', name: 'Arcane Essence', max: 50, rarity: 1, desc: 'Salvaged from Magic items. Reforges Magic items.' },
+  crystal: { slot: 'mat', name: 'Rare Crystal', max: 50, rarity: 2, desc: 'Salvaged from Rare items. Reforges Rare items.' },
+  ember: { slot: 'mat', name: 'Hollow Ember', max: 50, rarity: 3, desc: 'Salvaged from Legendary items. Reforges Legendary items.' },
+};
+export const isStack = (it) => it.slot === 'potion' || it.slot === 'mat';
+
+// Forge recipes: rarity -> cost to reforge (Normal items get imbued into Magic)
+export const FORGE = [
+  { mat: 'dust', n: 5, gold: (l) => 10 + l * 3, verb: 'Imbue' },
+  { mat: 'arcane', n: 3, gold: (l) => 20 + l * 5, verb: 'Reforge' },
+  { mat: 'crystal', n: 2, gold: (l) => 40 + l * 10, verb: 'Reforge' },
+  { mat: 'ember', n: 1, gold: (l) => 100 + l * 20, verb: 'Reforge' },
+];
+// Salvage yields: rarity -> [material, min, max]
+export const SALVAGE = [['dust', 1, 3], ['arcane', 1, 2], ['crystal', 1, 2], ['ember', 1, 1]];
+
+// Non-weapon gear families. base(l) gives the implicit stats before a ±10% roll.
+export const GEAR = {
+  armor: {
+    robe: { size: [2, 3], names: ['Linen Robe', 'Silk Robe', 'Runed Robe', 'Astral Robe'], base: (l) => ({ def: 2 + l * 0.8, mp: 10 + l * 3 }), desc: 'Light armor, more Mana' },
+    leathers: { size: [2, 3], names: ['Padded Tunic', 'Leather Vest', 'Studded Coat', 'Shadow Hide'], base: (l) => ({ def: 4 + l * 1.3, ms: 3 }), desc: 'Medium armor, quicker feet' },
+    plate: { size: [2, 3], names: ['Scrap Mail', 'Chain Mail', 'Plate Armor', 'Star Plate'], base: (l) => ({ def: 7 + l * 2.1 }), desc: 'Heavy armor' },
+  },
+  helm: {
+    hood: { size: [2, 2], names: ['Cloth Hood', 'Ranger Hood', 'Night Cowl', 'Star Cowl'], base: (l) => ({ def: 1 + l * 0.5, crit: 2 }), desc: 'Light, sharper eyes' },
+    circlet: { size: [2, 2], names: ['Tin Circlet', 'Silver Circlet', 'Jeweled Tiara', 'Star Diadem'], base: (l) => ({ def: 1 + l * 0.3, mp: 8 + l * 2 }), desc: 'Barely armor, more Mana' },
+    greathelm: { size: [2, 2], names: ['Iron Cap', 'Iron Helm', 'Great Helm', 'Star Helm'], base: (l) => ({ def: 3 + l * 1, hp: 5 + l * 2 }), desc: 'Heavy helm, more Life' },
+  },
+  gloves: {
+    wraps: { size: [2, 2], names: ['Wraps', 'Silk Wraps', 'Spirit Wraps', 'Star Wraps'], base: (l) => ({ def: 1 + l * 0.3, as: 5 }), desc: 'Faster attacks' },
+    gauntlets: { size: [2, 2], names: ['Work Gloves', 'Chain Gauntlets', 'War Gauntlets', 'Star Gauntlets'], base: (l) => ({ def: 2 + l * 0.8 }), desc: 'Heavy hand armor' },
+    bracers: { size: [2, 2], names: ['Leather Bracers', 'Hunter Bracers', 'Fang Bracers', 'Star Bracers'], base: (l) => ({ def: 1 + l * 0.5, crit: 3 }), desc: 'Higher crit chance' },
+  },
+  boots: {
+    sandals: { size: [2, 2], names: ['Sandals', 'Swift Sandals', 'Wind Sandals', 'Star Sandals'], base: (l) => ({ def: 1 + l * 0.3, ms: 8 }), desc: 'Fastest feet' },
+    lboots: { size: [2, 2], names: ['Shoes', 'Leather Boots', 'Ranger Boots', 'Star Boots'], base: (l) => ({ def: 1 + l * 0.6, ms: 5 }), desc: 'All-rounders' },
+    greaves: { size: [2, 2], names: ['Iron Shoes', 'Greaves', 'Warboots', 'Star Greaves'], base: (l) => ({ def: 2 + l * 1, ms: 2 }), desc: 'Heavy, tough boots' },
+  },
+  belt: {
+    sash: { size: [2, 1], names: ['Rope Sash', 'Silk Sash', 'Mystic Sash', 'Star Sash'], base: (l) => ({ mp: 8 + l * 3 }), desc: 'More Mana' },
+    belt: { size: [2, 1], names: ['Leather Belt', 'Heavy Belt', 'Plated Belt', 'Star Belt'], base: (l) => ({ hp: 8 + l * 3 }), desc: 'More Life' },
+    girdle: { size: [2, 1], names: ['Cord Girdle', 'Iron Girdle', 'Titan Girdle', 'Star Girdle'], base: (l) => ({ hp: 5 + l * 2, def: 1 + l * 0.5 }), desc: 'Life and Armor' },
+  },
+  amulet: {
+    charm: { size: [1, 1], names: ['Bone Charm', 'Wolf Charm', 'Dragon Charm', 'Star Charm'], base: () => ({}), desc: 'Jewelry' },
+    pendant: { size: [1, 1], names: ['Jade Pendant', 'Moon Pendant', 'Sun Pendant', 'Star Pendant'], base: () => ({}), desc: 'Jewelry' },
+    talisman: { size: [1, 1], names: ['Wood Talisman', 'Rune Talisman', 'Eye Talisman', 'Star Talisman'], base: () => ({}), desc: 'Jewelry' },
+  },
+  ring: {
+    band: { size: [1, 1], names: ['Copper Band', 'Silver Band', 'Gold Band', 'Star Band'], base: () => ({}), desc: 'Jewelry' },
+    signet: { size: [1, 1], names: ['Iron Signet', 'Silver Signet', 'Royal Signet', 'Star Signet'], base: () => ({}), desc: 'Jewelry' },
+    gemring: { size: [1, 1], names: ['Glass Ring', 'Sapphire Ring', 'Amethyst Ring', 'Star Ring'], base: () => ({}), desc: 'Jewelry' },
+  },
+};
+export const BASE_LABEL = { def: 'Armor', hp: 'Life', mp: 'Mana', ms: '% Move Speed', as: '% Attack Speed', crit: '% Crit Chance' };
+
+// Affix: label, value(ilvl) before randomisation, optional cap, magic prefix word
+export const AFFIXES = {
+  dmg: { label: '+{v}% Damage', base: (l) => 6 + l * 1.2, word: 'Savage' },
+  as: { label: '+{v}% Attack Speed', base: (l) => 4 + l * 0.4, cap: 30, word: 'Swift' },
+  hp: { label: '+{v} Life', base: (l) => 10 + l * 5, word: 'Stout' },
+  mp: { label: '+{v} Mana', base: (l) => 8 + l * 3, word: 'Arcane' },
+  def: { label: '+{v} Armor', base: (l) => 3 + l * 1.3, word: 'Warded' },
+  ms: { label: '+{v}% Move Speed', base: (l) => 3 + l * 0.25, cap: 15, word: 'Fleet' },
+  crit: { label: '+{v}% Crit Chance', base: (l) => 2 + l * 0.25, cap: 15, word: 'Keen' },
+  loh: { label: '+{v} Life on Hit', base: (l) => 1 + l * 0.4, word: 'Leeching' },
+  mpr: { label: '+{v} Mana / sec', base: (l) => 1 + l * 0.15, word: 'Focused' },
+  xp: { label: '+{v}% Experience', base: (l) => 4 + l * 0.5, cap: 30, word: 'Wise' },
+};
+export const RARE_WORDS_A = ['Grim', 'Storm', 'Dusk', 'Bone', 'Ember', 'Frost', 'Hollow', 'Rune', 'Blood', 'Star', 'Raven', 'Doom'];
+export const RARE_WORDS_B = ['Bite', 'Song', 'Ward', 'Fang', 'Veil', 'Spire', 'Coil', 'Mark', 'Brand', 'Shard', 'Call', 'Gaze'];
+
+export const LEGENDARIES = {
+  weapon: [
+    { key: 'multishot', name: 'Starfall', desc: 'Primary attack fires 3 times in a fan.' },
+    { key: 'pierce', name: 'Wyrmspine', desc: 'Primary attack pierces all enemies.' },
+  ],
+  armor: [{ key: 'regen', name: 'Heart of the Oak', desc: 'Regenerate 2% Life per second.' }],
+  helm: [{ key: 'focus', name: 'Crown of Whispers', desc: 'Skills cost 40% less Mana.' }],
+  gloves: [{ key: 'frenzy', name: 'Fists of Fury', desc: '+25% Attack Speed.' }],
+  boots: [{ key: 'windwalk', name: 'Windwalkers', desc: '+20% Move Speed.' }],
+  belt: [{ key: 'alchemist', name: "Alchemist's Cord", desc: 'Potions restore twice as much.' }],
+  amulet: [{ key: 'echo', name: 'Echoing Sigil', desc: 'Skill cooldowns 40% shorter.' }],
+  ring: [
+    { key: 'greed', name: 'Midas Coil', desc: 'Monsters drop double gold.' },
+    { key: 'vamp', name: 'Bloodknot', desc: 'Heal 3% of damage dealt.' },
+  ],
+};
+
+export const affixText = (k, v) => AFFIXES[k].label.replace('{v}', v);
+
+// Computed hero stats from class, level and equipment. Used by the server for rules
+// and by the client for display and movement prediction.
+export function heroStats(h) {
+  const k = CLASSES[h.cls];
+  const s = { mhp: k.hp + (h.lvl - 1) * k.hpL, mmp: k.mp + (h.lvl - 1) * k.mpL, def: k.def + h.lvl, dmgMin: 4, dmgMax: 7, dmg: 0, as: 0, ms: 0, crit: 5, loh: 0, mpr: 3, xp: 0, legs: [] };
+  for (const slot of EQ_SLOTS) {
+    const it = h.eq && h.eq[slot];
+    if (!it) continue;
+    const add = (a, v) => { if (a === 'hp') s.mhp += v; else if (a === 'mp') s.mmp += v; else s[a] = (s[a] || 0) + v; };
+    if (it.base.dmg) { s.dmgMin = it.base.dmg[0]; s.dmgMax = it.base.dmg[1]; }
+    for (const a in it.base) if (a !== 'dmg') add(a, it.base[a]);
+    for (const a in it.aff) add(a, it.aff[a]);
+    if (it.leg) s.legs.push(it.leg);
+  }
+  if (s.legs.includes('frenzy')) s.as += 25;
+  if (s.legs.includes('windwalk')) s.ms += 20;
+  s.as = Math.min(s.as, 60); s.ms = Math.min(s.ms, 30); s.crit = Math.min(s.crit, 50);
+  s.spd = k.spd * (1 + s.ms / 100);
+  s.rof = k.rof * (1 + s.as / 100);
+  s.lvlMult = 1 + (h.lvl - 1) * 0.05;
+  s.weaponLeg = (h.eq && h.eq.weapon && h.eq.weapon.leg) || null;
+  s.wt = (h.eq && h.eq.weapon && h.eq.weapon.wt) || STARTER_WEAPON[h.cls];
+  s.rof *= WEAPONS[s.wt].rof;
+  return s;
+}
+
+// Damage reduction from armor (Diablo-style diminishing returns)
+export const armorReduce = (def, lvl) => def / (def + 40 + lvl * 6);

@@ -1,0 +1,19 @@
+{
+  "name": "shardlands",
+  "version": "0.1.0",
+  "description": "A small online multiplayer pixel-art ARPG: shared world, co-op PvE, Diablo-style loot and grid inventory.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node test/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "license": "MIT"
+}
