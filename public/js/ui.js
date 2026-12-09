@@ -1,0 +1,348 @@
+// HUD, windows, grid inventory with drag and drop, tooltips with comparisons, menus.
+import {
+  CLASSES, WEAPONS, GEAR, weaponsFor, affixText, BASE_LABEL, RARITY, itemSize, heroStats, primaryShots, slotsFor,
+  EQ_SLOTS, STACKS, FORGE, SALVAGE, isStack, SKILL2_LVL, armorReduce,
+} from '/shared/content.js';
+import { NPCS, NPC_RANGE } from '/shared/world.js';
+import { SPR, itemIcon, iconURL, hudIcon } from './art.js';
+
+const $ = (id) => document.getElementById(id);
+const RCOL = ['#f2f2f2', '#6f9dff', '#ffd23f', '#ff8a2a'];
+const SLOT_NAME = { weapon: 'Weapon', helm: 'Helm', armor: 'Armor', gloves: 'Gloves', boots: 'Boots', belt: 'Belt', amulet: 'Amulet', ring: 'Ring' };
+const FAMILY_NAME = { staff: 'Staff', wand: 'Wand', orb: 'Orb', bow: 'Bow', crossbow: 'Crossbow', knives: 'Throwing Knives', sword: 'Sword', axe: 'Axe', hammer: 'Hammer', robe: 'Robe', leathers: 'Leathers', plate: 'Plate', hood: 'Hood', circlet: 'Circlet', greathelm: 'Helm', wraps: 'Wraps', gauntlets: 'Gauntlets', bracers: 'Bracers', sandals: 'Sandals', lboots: 'Boots', greaves: 'Greaves', sash: 'Sash', belt: 'Belt', girdle: 'Girdle', charm: 'Charm', pendant: 'Pendant', talisman: 'Talisman', band: 'Band', signet: 'Signet', gemring: 'Gem Ring' };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cell = () => parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cellsz')) || 36;
+
+let G, api, chosen = 0, forgeId = 0, hudT = 0;
+export const bubbles = new Map();
+
+// ---------- setup ----------
+export function init(game, fns) {
+  G = game; api = fns;
+  for (const img of document.querySelectorAll('img[data-ico]')) img.src = hudIcon(img.dataset.ico);
+  for (const img of document.querySelectorAll('img[data-pot]')) img.src = iconURL({ slot: 'potion', kind: img.dataset.pot });
+  $('sk3').querySelector('img').src = iconURL({ slot: 'potion', kind: 'hp' });
+  $('sk4').querySelector('img').src = iconURL({ slot: 'potion', kind: 'mp' });
+  buildClasses();
+  const last = api.lastHero();
+  if (last) { $('m-cont').hidden = false; $('m-cont').textContent = `Continue ${last}`; }
+  $('m-cont').onclick = () => api.join(last, 0);
+  $('m-new').onclick = () => { $('title').hidden = true; $('newhero').hidden = false; $('nick').focus(); };
+  $('m-back').onclick = () => { $('newhero').hidden = true; $('title').hidden = false; };
+  $('m-help').onclick = () => toggle('w-help');
+  $('m-start').onclick = () => { const n = $('nick').value.trim(); if (!/^[A-Za-z0-9 _-]{2,16}$/.test(n)) return dialog('Warning!', 'Names are 2-16 letters, numbers, spaces, - or _.', 'OK', null); api.join(n, chosen); };
+  $('nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('m-start').click(); });
+  for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => close(b.dataset.close);
+  $('b-inv').onclick = () => toggle('w-inv'); $('b-help').onclick = () => toggle('w-help');
+  $('sort-inv').onclick = () => G.send({ t: 'sort', where: 'inv' }); $('sort-stash').onclick = () => G.send({ t: 'sort', where: 'stash' });
+  for (const b of document.querySelectorAll('[data-buy]')) b.onclick = () => G.send({ t: 'buy', k: b.dataset.buy, n: +b.dataset.n });
+  $('sk1').onclick = () => api.skill(1); $('sk2').onclick = () => api.skill(2);
+  $('sk3').onclick = () => G.send({ t: 'pot', k: 'hp' }); $('sk4').onclick = () => G.send({ t: 'pot', k: 'mp' });
+  $('sk0').onclick = () => { G.auto = !G.auto; toast(`Auto-attack ${G.auto ? 'on' : 'off'}`); };
+  $('b-reforge').onclick = () => forgeId && G.send({ t: 'reforge', id: forgeId });
+  $('b-salvage').onclick = async () => { const it = findItem(forgeId); if (!it) return; if (it.rarity >= 2 && !(await dialog('Salvage?', `Destroy ${it.name} for materials?`, 'Yes', 'No'))) return; G.send({ t: 'salvage', id: forgeId }); forgeId = 0; renderForge(); };
+  $('chatform').addEventListener('submit', (e) => { e.preventDefault(); const t = $('chatin').value.trim(); $('chatin').value = ''; $('chatin').blur(); if (t) G.send({ t: 'chat', m: t }); });
+  initDrag();
+}
+export function setStatus(t) { $('m-status').textContent = t; }
+function buildClasses() {
+  $('classes').innerHTML = CLASSES.map((k, i) => `<button class="cls" aria-pressed="${i === chosen}"><canvas width="10" height="11"></canvas><b>${k.name}</b><span>${k.desc}</span><span class="wps"></span><span>${k.s1.name} · ${k.s2.name}</span></button>`).join('');
+  [...$('classes').children].forEach((b, i) => {
+    b.querySelector('canvas').getContext('2d').drawImage(SPR[CLASSES[i].id], 0, 0);
+    b.querySelector('.wps').innerHTML = weaponsFor(i).map((wt) => `<img src="${iconURL({ slot: 'weapon', wt, tier: 2 })}" alt="${FAMILY_NAME[wt]}" title="${FAMILY_NAME[wt]}">`).join('');
+    b.onclick = () => { chosen = i; [...$('classes').children].forEach((x, j) => x.setAttribute('aria-pressed', j === i)); };
+  });
+}
+export function enterGame(hero) {
+  $('title').hidden = true; $('newhero').hidden = true; $('hud').hidden = false; closeDialog();
+  $('pname').textContent = hero.name;
+  const k = CLASSES[hero.cls];
+  const sk = [[{ slot: 'weapon', wt: 'orb', tier: 3 }, { slot: 'mat', kind: 'arcane' }], [{ slot: 'weapon', wt: 'knives', tier: 1 }, { slot: 'weapon', wt: 'bow', tier: 3 }], [{ slot: 'weapon', wt: 'hammer', tier: 1 }, { slot: 'helm', wt: 'greathelm', tier: 3 }]][hero.cls];
+  $('sk1').querySelector('img').src = iconURL(sk[0]); $('sk1').title = `${k.s1.name}: ${k.s1.desc} (${k.s1.cost} MP)`;
+  $('sk2').querySelector('img').src = iconURL(sk[1]); $('sk2').title = `${k.s2.name}: ${k.s2.desc} (${k.s2.cost} MP, level ${SKILL2_LVL})`;
+  addChat('', `Welcome to Shardlands, ${hero.name}. Head north out of camp to hunt.`, false, true);
+}
+
+// ---------- toasts, chat, dialogs ----------
+export function toast(text, col) {
+  const d = document.createElement('div'); d.textContent = text; d.style.color = col || '#fff';
+  $('toasts').append(d); setTimeout(() => d.remove(), 3200);
+  while ($('toasts').children.length > 5) $('toasts').firstChild.remove();
+}
+export function addChat(name, text, mine, sys) {
+  const p = document.createElement('p');
+  if (sys) { p.className = 'sys'; p.textContent = text; }
+  else { const b = document.createElement('b'); b.textContent = `${name}${mine ? ' (you)' : ''}: `; p.append(b, document.createTextNode(text)); bubbles.set(name, { m: text, t: performance.now() }); }
+  const log = $('chatlog'); log.append(p); while (log.children.length > 60) log.firstChild.remove(); log.scrollTop = log.scrollHeight;
+}
+let dlgResolve = null;
+export function dialog(title, text, yes = 'Yes', no = 'No') {
+  $('d-title').textContent = title; $('d-text').textContent = text;
+  $('d-yes').hidden = !yes; $('d-no').hidden = !no;
+  if (yes) $('d-yes').textContent = yes; if (no) $('d-no').textContent = no;
+  $('dialog').hidden = false;
+  if (dlgResolve) dlgResolve(false);
+  return new Promise((r) => { dlgResolve = r; $('d-yes').onclick = () => { closeDialog(); r(true); }; $('d-no').onclick = () => { closeDialog(); r(false); }; });
+}
+export function closeDialog() { $('dialog').hidden = true; dlgResolve = null; }
+
+// ---------- windows ----------
+const WINS = ['w-inv', 'w-stash', 'w-shop', 'w-forge', 'w-help'];
+export function open(id) { $(id).hidden = false; if (id === 'w-stash' || id === 'w-shop' || id === 'w-forge') $('w-inv').hidden = false; renderInventory(); }
+export function close(id) { $(id).hidden = true; if (id === 'w-forge') { forgeId = 0; } hideTip(); }
+export function toggle(id) { if ($(id).hidden) open(id); else close(id); }
+export function closeAll() { for (const w of WINS) close(w); }
+export function openNpc(k) {
+  for (const w of ['w-stash', 'w-shop', 'w-forge']) close(w);
+  open({ stash: 'w-stash', merchant: 'w-shop', smith: 'w-forge' }[k]);
+  if (k === 'smith') renderForge();
+}
+
+// ---------- per-frame / HUD ----------
+export function tick(dt) {
+  hudT -= dt; if (hudT > 0 || !G.meArr) return; hudT = 0.1;
+  const [hp, mhp, mp, mmp, xp, need, lvl, gold, cd1, cd2] = G.meArr;
+  const bar = (k, v, m, t) => { $('b' + k).style.width = `${Math.max(0, Math.min(100, (v / m) * 100))}%`; $('t' + k).textContent = t; };
+  bar('hp', hp, mhp, `${Math.max(0, hp)}/${mhp}`); bar('mp', mp, mmp, `${mp}/${mmp}`); bar('xp', xp, need || 1, lvl >= 30 ? 'MAX' : `${xp}/${need}`);
+  $('plvl').textContent = lvl; $('pgold').textContent = gold; $('igold').textContent = gold;
+  const cnt = (k) => (G.inv ? G.inv.items.reduce((n, o) => n + (o.kind === k ? o.n : 0), 0) : 0);
+  $('nhp').textContent = cnt('hp'); $('nmp').textContent = cnt('mp');
+  const k = CLASSES[G.me.cls], focus = G.st && G.st.legs.includes('focus') ? 0.6 : 1, echo = G.st && G.st.legs.includes('echo') ? 0.6 : 1;
+  $('sk1').querySelector('.cd').style.transform = `scaleY(${Math.min(1, cd1 / (k.s1.cd * echo))})`;
+  $('sk2').querySelector('.cd').style.transform = `scaleY(${Math.min(1, cd2 / (k.s2.cd * echo))})`;
+  $('sk1').classList.toggle('nomana', mp < k.s1.cost * focus); $('sk2').classList.toggle('nomana', mp < k.s2.cost * focus);
+  $('sk2').classList.toggle('locked', lvl < SKILL2_LVL);
+  $('zone').textContent = api.zoneAt(G.me.x, G.me.y);
+  $('online').textContent = `${G.players.size + 1} online`;
+  const boss = [...G.enemies.values()].find((e) => e.type === 'boss');
+  $('bossbar').hidden = !boss; if (boss) $('bboss').style.width = `${boss.hp}%`;
+  // NPC windows close when you walk away
+  const far = (k) => Math.hypot(G.me.x - NPCS[k].x, G.me.y - NPCS[k].y) > NPC_RANGE + 1;
+  if (!$('w-stash').hidden && far('stash')) close('w-stash');
+  if (!$('w-shop').hidden && far('merchant')) close('w-shop');
+  if (!$('w-forge').hidden && far('smith')) close('w-forge');
+}
+
+// ---------- inventory rendering ----------
+export function findItem(id) {
+  if (!G.inv) return null;
+  for (const c of [G.inv, G.stash]) for (const o of c.items) if (o.id === id) return o;
+  for (const s of EQ_SLOTS) if (G.eq[s] && G.eq[s].id === id) return G.eq[s];
+  return null;
+}
+function whereIs(id) {
+  if (G.inv.items.some((o) => o.id === id)) return 'inv';
+  if (G.stash.items.some((o) => o.id === id)) return 'stash';
+  return 'eq';
+}
+function renderGrid(el, c) {
+  const cs = cell();
+  el.querySelectorAll('.item').forEach((n) => n.remove());
+  for (const it of c.items) {
+    const [w, h] = itemSize(it), d = document.createElement('div');
+    d.className = `item${!isStack(it) && it.rarity ? ' rb' + it.rarity : ''}`;
+    d.dataset.id = it.id;
+    Object.assign(d.style, { left: `${it.gx * cs}px`, top: `${it.gy * cs}px`, width: `${w * cs}px`, height: `${h * cs}px` });
+    d.innerHTML = `<img src="${iconURL(it)}" alt="">${isStack(it) ? `<em>${it.n}</em>` : ''}`;
+    el.append(d);
+  }
+}
+export function renderInventory() {
+  if (!G.inv) return;
+  renderGrid($('g-inv'), G.inv);
+  if (!$('w-stash').hidden) renderGrid($('g-stash'), G.stash);
+  for (const el of document.querySelectorAll('#doll .eq')) {
+    const it = G.eq[el.dataset.slot];
+    el.querySelector('img')?.remove();
+    el.className = `eq${it && it.rarity ? ' rb' + it.rarity : ''}`;
+    el.querySelector('span').hidden = !!it;
+    if (it) { const img = document.createElement('img'); img.src = iconURL(it); img.alt = ''; el.append(img); el.dataset.id = it.id; } else delete el.dataset.id;
+  }
+  if (G.eq.weapon) $('sk0').querySelector('img').src = iconURL(G.eq.weapon);
+  renderStats();
+  if (!$('w-forge').hidden) renderForge();
+}
+function dps(st, cls) {
+  const shots = primaryShots(cls, st.weaponLeg, st.wt);
+  const mult = shots.reduce((n, s) => n + s.mult, 0) / (st.weaponLeg === 'multishot' ? 3 : 1);
+  return ((st.dmgMin + st.dmgMax) / 2) * (1 + st.dmg / 100) * st.lvlMult * (1 + (st.crit / 100) * 0.75) * st.rof * mult;
+}
+function renderStats() {
+  const st = G.st; if (!st) return;
+  const lvl = G.meArr ? G.meArr[6] : 1;
+  const rows = [
+    ['Damage/sec', Math.round(dps(st, G.me.cls))], ['Hit', `${Math.round(st.dmgMin * st.lvlMult)}-${Math.round(st.dmgMax * st.lvlMult)}`], ['Attacks/sec', st.rof.toFixed(1)],
+    ['Life', st.mhp], ['Mana', st.mmp], ['Armor', `${Math.round(st.def)} (${Math.round(armorReduce(st.def, lvl) * 100)}%)`],
+    ['Crit', `${st.crit}%`], ['Move', `+${Math.round(st.ms)}%`], ['Life on hit', st.loh], ['Mana/sec', st.mpr], ['Bonus XP', `${st.xp}%`],
+  ];
+  $('stats').innerHTML = rows.map(([a, b]) => `<div><span>${a}</span><b>${esc(b)}</b></div>`).join('');
+}
+
+// ---------- tooltips ----------
+const tip = $('tooltip');
+function hideTip() { tip.hidden = true; }
+function statsWith(slot, it) {
+  const eq = { ...G.eq }; if (it) eq[slot] = it; else delete eq[slot];
+  return heroStats({ cls: G.me.cls, lvl: G.meArr ? G.meArr[6] : 1, eq });
+}
+function tipHTML(it, where) {
+  const L = [];
+  if (isStack(it)) {
+    const S = STACKS[it.kind];
+    L.push(`<h4 style="color:${it.slot === 'mat' ? RCOL[S.rarity] : '#fff'}">${esc(it.name)}</h4><div class="sub">${it.slot === 'mat' ? 'Crafting material' : 'Potion'} · ${it.n} / ${S.max}</div><div>${esc(S.desc)}</div>`);
+    L.push(`<div class="keys">${it.slot === 'potion' ? 'Right-click: drink · ' : ''}Drag onto a matching stack to merge</div>`);
+    return L.join('');
+  }
+  const fam = FAMILY_NAME[it.wt] || SLOT_NAME[it.slot];
+  L.push(`<h4 style="color:${RCOL[it.rarity]}">${esc(it.name)}</h4>`);
+  L.push(`<div class="sub">${RARITY[it.rarity]} ${fam}${it.rarity >= 2 ? ` · ${esc(it.baseName)}` : ''} · Item level ${it.ilvl}</div>`);
+  if (it.slot === 'weapon') {
+    const W = WEAPONS[it.wt];
+    L.push(`<div class="base">Damage ${it.base.dmg[0]}-${it.base.dmg[1]}</div><div class="base">Attack speed ${(CLASSES[it.cls].rof * W.rof).toFixed(1)}/s · Range ${(CLASSES[it.cls].rng * W.rng).toFixed(1)}</div><div class="sub">${W.desc}</div>`);
+    if (it.cls !== G.me.cls) L.push(`<div class="bad">${CLASSES[it.cls].name} only</div>`);
+  } else {
+    for (const k in it.base) L.push(`<div class="base">${['ms', 'as', 'crit'].includes(k) ? '+' : ''}${it.base[k]}${BASE_LABEL[k].startsWith('%') ? '' : ' '}${BASE_LABEL[k]}</div>`);
+    const g = GEAR[it.slot] && GEAR[it.slot][it.wt]; if (g) L.push(`<div class="sub">${g.desc}</div>`);
+  }
+  for (const k in it.aff) L.push(`<div class="aff">${affixText(k, it.aff[k])}</div>`);
+  if (it.leg) L.push(`<div class="leg">★ ${esc(it.legDesc)}</div>`);
+  // comparison against what you are wearing
+  if (where !== 'eq' && (it.slot !== 'weapon' || it.cls === G.me.cls)) {
+    const slots = slotsFor(it.slot), slot = slots.find((s) => !G.eq[s]) || slots[0], cur = G.eq[slot];
+    const a = heroStats({ cls: G.me.cls, lvl: G.meArr ? G.meArr[6] : 1, eq: G.eq }), b = statsWith(slot, it);
+    const diffs = [['Damage/sec', dps(b, G.me.cls) - dps(a, G.me.cls)], ['Life', b.mhp - a.mhp], ['Mana', b.mmp - a.mmp], ['Armor', b.def - a.def], ['Move %', b.ms - a.ms], ['Crit %', b.crit - a.crit], ['Attacks/sec', b.rof - a.rof]]
+      .filter(([, d]) => Math.abs(d) >= 0.05).map(([n, d]) => `<div class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲ +' : '▼ '}${Math.abs(d) < 10 && n === 'Attacks/sec' ? d.toFixed(1) : Math.round(d)} ${n}</div>`);
+    L.push(`<hr><div class="cmp">${cur ? `Compared to <span style="color:${RCOL[cur.rarity]}">${esc(cur.name)}</span>` : 'Slot is empty'}</div>${diffs.join('') || '<div class="cmp">No change</div>'}`);
+  }
+  if (!$('w-shop').hidden && where === 'inv') L.push(`<div class="keys">Sells for ${Math.round((5 + it.ilvl * 2) * [1, 3, 8, 20][it.rarity])} gold</div>`);
+  L.push(`<div class="keys">${where === 'eq' ? 'Right-click: unequip' : 'Right-click: equip · Shift+right-click: salvage'}</div>`);
+  return L.join('');
+}
+function showTip(el, x, y) {
+  const it = findItem(+el.dataset.id); if (!it) return hideTip();
+  tip.innerHTML = tipHTML(it, el.classList.contains('eq') ? 'eq' : whereIs(it.id));
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = `${Math.max(4, Math.min(innerWidth - r.width - 4, x + 16))}px`;
+  tip.style.top = `${Math.max(4, Math.min(innerHeight - r.height - 4, y + 16))}px`;
+}
+
+// ---------- drag and drop ----------
+let drag = null;
+export const dragging = () => !!(drag && drag.active);
+const preview = document.createElement('div'); preview.id = 'preview';
+function overlapsAt(it, x, y, o) { const [w, h] = itemSize(it), [ow, oh] = itemSize(o); return x < o.gx + ow && x + w > o.gx && y < o.gy + oh && y + h > o.gy; }
+function dropTarget(e, drag) {
+  const el = document.elementFromPoint(e.clientX, e.clientY); if (!el) return null;
+  const grid = el.closest('.grid'), eq = el.closest('#doll .eq'), forge = el.closest('#forgeslot');
+  if (grid) {
+    const c = grid.dataset.c === 'inv' ? G.inv : G.stash, r = grid.getBoundingClientRect(), cs = cell();
+    const x = Math.floor((e.clientX - r.left - 3) / cs) - drag.gx, y = Math.floor((e.clientY - r.top - 3) / cs) - drag.gy;
+    return { kind: 'grid', el: grid, c, to: grid.dataset.c, x, y };
+  }
+  if (eq) return { kind: 'eq', el: eq, slot: eq.dataset.slot };
+  if (forge) return { kind: 'forge' };
+  if (el.id === 'game') return { kind: 'world' };
+  return null;
+}
+function initDrag() {
+  document.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('[data-id]');
+    if (!el || e.button !== 0 || !el.closest('.window')) return;
+    const it = findItem(+el.dataset.id); if (!it) return;
+    e.preventDefault();
+    const [w, h] = itemSize(it), r = el.getBoundingClientRect(), cs = cell();
+    const fromGrid = el.classList.contains('item');
+    drag = { it, el, sx: e.clientX, sy: e.clientY, active: false, w, h,
+      gx: fromGrid ? Math.min(w - 1, Math.floor((e.clientX - r.left) / cs)) : Math.floor(w / 2), gy: fromGrid ? Math.min(h - 1, Math.floor((e.clientY - r.top) / cs)) : Math.floor(h / 2), mods: { ctrl: e.ctrlKey || e.metaKey } };
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!drag) {
+      const el = e.target.closest && e.target.closest('[data-id]');
+      if (el && el.closest('.window')) showTip(el, e.clientX, e.clientY); else hideTip();
+      return;
+    }
+    if (!drag.active) {
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+      drag.active = true; hideTip(); drag.el.classList.add('dragging');
+      const cs = cell(); Object.assign($('ghost').style, { width: `${drag.w * cs}px`, height: `${drag.h * cs}px` });
+      $('ghost').querySelector('img').src = iconURL(drag.it); $('ghost').hidden = false;
+    }
+    const cs = cell();
+    $('ghost').style.left = `${e.clientX - (drag.gx + 0.5) * cs}px`; $('ghost').style.top = `${e.clientY - (drag.gy + 0.5) * cs}px`;
+    document.querySelectorAll('.drop-ok,.drop-bad').forEach((n) => n.classList.remove('drop-ok', 'drop-bad'));
+    preview.remove();
+    const t = dropTarget(e, drag); if (!t) return;
+    if (t.kind === 'grid') {
+      const inb = t.x >= 0 && t.y >= 0 && t.x + drag.w <= t.c.w && t.y + drag.h <= t.c.h;
+      const bl = inb ? t.c.items.filter((o) => o.id !== drag.it.id && overlapsAt(drag.it, t.x, t.y, o)) : [];
+      preview.className = !inb || bl.length > 1 ? 'bad' : bl.length === 1 ? 'swap' : 'ok';
+      Object.assign(preview.style, { left: `${Math.max(0, t.x) * cs}px`, top: `${Math.max(0, t.y) * cs}px`, width: `${drag.w * cs}px`, height: `${drag.h * cs}px` });
+      t.el.append(preview);
+    }
+    if (t.kind === 'eq') { const ok = slotsFor(drag.it.slot).includes(t.slot) && (drag.it.slot !== 'weapon' || drag.it.cls === G.me.cls); t.el.classList.add(ok ? 'drop-ok' : 'drop-bad'); }
+  });
+  document.addEventListener('pointerup', async (e) => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    $('ghost').hidden = true; d.el.classList.remove('dragging'); preview.remove();
+    document.querySelectorAll('.drop-ok,.drop-bad').forEach((n) => n.classList.remove('drop-ok', 'drop-bad'));
+    const it = d.it, where = whereIs(it.id);
+    if (!d.active) { // plain click
+      if (d.mods.ctrl && where !== 'eq') {
+        if (!$('w-stash').hidden) G.send({ t: 'transfer', id: it.id });
+        else if (!$('w-shop').hidden && where === 'inv') sell(it);
+      }
+      return;
+    }
+    const t = dropTarget(e, d); if (!t) return;
+    if (t.kind === 'grid') G.send({ t: 'mv', id: it.id, to: t.to, x: t.x, y: t.y });
+    if (t.kind === 'eq') G.send({ t: 'mv', id: it.id, to: 'eq', slot: t.slot });
+    if (t.kind === 'forge') { if (isStack(it)) return toast('Only gear can be forged'); if (where === 'stash') return toast('Take it out of the stash first'); forgeId = it.id; renderForge(); }
+    if (t.kind === 'world') {
+      if (where === 'eq') return toast('Unequip it first');
+      if (!isStack(it) && it.rarity >= 2 && !(await dialog('Drop item?', `Drop ${it.name} on the ground? Anyone can pick it up.`, 'Yes', 'No'))) return;
+      G.send({ t: 'drop', id: it.id });
+    }
+  });
+  document.addEventListener('contextmenu', async (e) => {
+    const el = e.target.closest('[data-id]'); if (!el || !el.closest('.window')) return;
+    e.preventDefault();
+    const it = findItem(+el.dataset.id); if (!it) return;
+    const where = el.classList.contains('eq') && el.closest('#doll') ? 'eq' : whereIs(it.id);
+    if (where === 'eq') return G.send({ t: 'unequip', slot: el.dataset.slot });
+    if (e.shiftKey && !isStack(it)) {
+      if (it.rarity >= 2 && !(await dialog('Salvage?', `Destroy ${it.name} for materials?`, 'Yes', 'No'))) return;
+      return G.send({ t: 'salvage', id: it.id });
+    }
+    if (!$('w-shop').hidden && where === 'inv' && !(it.slot === 'potion')) return sell(it);
+    G.send({ t: 'equip', id: it.id });
+  });
+}
+async function sell(it) {
+  if (!isStack(it) && it.rarity >= 2 && !(await dialog('Sell?', `Sell ${it.name}?`, 'Yes', 'No'))) return;
+  G.send({ t: 'sell', id: it.id });
+}
+
+// ---------- forge ----------
+function renderForge() {
+  const slot = $('forgeslot'), info = $('forgeinfo');
+  slot.querySelector('img')?.remove();
+  const it = forgeId ? findItem(forgeId) : null;
+  if (!it || isStack(it) || G.stash.items.includes(it)) {
+    forgeId = 0; slot.className = 'eq'; slot.querySelector('span').hidden = false;
+    info.innerHTML = '<p class="hint">Drag an item from your backpack or doll into the slot.</p>';
+    $('b-reforge').disabled = true; $('b-salvage').disabled = true; $('b-reforge').textContent = 'Reforge'; return;
+  }
+  slot.className = `eq${it.rarity ? ' rb' + it.rarity : ''}`; slot.querySelector('span').hidden = true;
+  const img = document.createElement('img'); img.src = iconURL(it); img.alt = ''; slot.append(img); slot.dataset.id = it.id;
+  const rec = FORGE[it.rarity], have = G.inv.items.reduce((n, o) => n + (o.kind === rec.mat ? o.n : 0), 0), gold = rec.gold(it.ilvl), myGold = G.meArr ? G.meArr[7] : 0;
+  const [sm, lo, hi] = SALVAGE[it.rarity];
+  info.innerHTML = `<p style="color:${['#4b4b4b', '#3d6be0', '#9a7800', '#c85a08'][it.rarity]}"><b>${esc(it.name)}</b></p>
+    <p>${rec.verb} cost: <b>${rec.n} ${STACKS[rec.mat].name}</b> (you have ${have}) + <b>${gold} gold</b></p>
+    <p class="hint">${it.rarity === 0 ? 'Turns it Magic with fresh affixes.' : 'Rerolls base stats and affixes, keeps rarity' + (it.rarity === 3 ? ' and the legendary power.' : '.')}</p>
+    <p class="hint">Salvage gives ${lo === hi ? lo : lo + '-' + hi} ${STACKS[sm].name}.</p>`;
+  $('b-reforge').textContent = rec.verb;
+  $('b-reforge').disabled = have < rec.n || myGold < gold || G.eq.weapon === it && false;
+  $('b-salvage').disabled = Object.values(G.eq).includes(it);
+}

@@ -221,15 +221,14 @@ export class Game {
       const slot = String(m.slot);
       if (!this.canEquip(p, it, slot)) return this.toast(p, it.slot === 'weapon' && it.cls !== p.h.cls ? `Only a ${CLASSES[it.cls].name} can use that` : "That doesn't go there", '#ff7a85');
       if (loc.where === 'eq' && loc.slot === slot) return;
-      const old = p.h.eq[slot];
+      const old = p.h.eq[slot], sx = it.gx, sy = it.gy;
       this.detach(p, loc);
       p.h.eq[slot] = it; delete it.gx; delete it.gy;
       if (old) {
-        if (loc.where === 'eq') p.h.eq[loc.slot] = old;
-        else if (fits(loc.c, old, it.gxOld ?? loc.it.gx ?? -1, loc.it.gy ?? -1)) {}
-        else if (!this.placeBack(loc.c, old, m._fromX, m._fromY) && addItem(p.h.inv, old) !== 0) {
-          // revert
-          p.h.eq[slot] = old; addItem(loc.c, it); this.refresh(p); return this.toast(p, 'No room for the swapped item', '#ff7a85');
+        if (loc.where === 'eq') p.h.eq[loc.slot] = old; // ring1 <-> ring2
+        else if (!this.placeBack(loc.c, old, sx, sy) && addItem(loc.c, old) !== 0 && addItem(p.h.inv, old) !== 0) {
+          p.h.eq[slot] = old; it.gx = sx; it.gy = sy; loc.c.items.push(it);
+          return this.toast(p, 'No room for the swapped item', '#ff7a85');
         }
       }
       return this.refresh(p);
