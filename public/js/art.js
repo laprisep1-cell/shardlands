@@ -267,6 +267,10 @@ export function hudIcon(kind) {
   if (kind === 'coin') { P.disk(6, 6, 4, '#e2a91e'); P.disk(6, 6, 3, '#ffd23f'); P.line(6, 4, 6, 8, '#b07a10'); P.px(5, 4, '#fff6c0'); }
   if (kind === 'heart') { P.disk(4, 5, 2, '#e0313f'); P.disk(8, 5, 2, '#e0313f'); for (let y = 6; y <= 10; y++) P.rect(2 + (y - 6), y, 9 - (y - 6) * 2, 1, '#e0313f'); P.px(3, 4, '#ff9aa4'); }
   if (kind === 'drop') { for (let y = 2; y <= 6; y++) P.rect(6 - Math.floor((y - 2) / 2), y, 1 + Math.floor((y - 2) / 2) * 2, 1, '#3f86e8'); P.disk(6, 8, 3, '#3f86e8'); P.px(5, 7, '#cfe6ff'); }
+  if (kind === 'bag') { P.disk(6, 7, 4, '#8a5a33'); P.rect(4, 2, 4, 2, '#6b4428'); P.px(5, 6, '#b07a4a'); P.rect(3, 4, 6, 1, '#ffd23f'); }
+  if (kind === 'party') { P.disk(4, 4, 2, '#f2c79b'); P.disk(8, 4, 2, '#f2c79b'); P.rect(1, 7, 6, 4, '#3f86e8'); P.rect(6, 7, 5, 4, '#3f9e48'); }
+  if (kind === 'gear') { P.ring(6, 6, 3, '#d8e4ef', 2); for (const [x, y] of [[6, 1], [6, 11], [1, 6], [11, 6], [2, 2], [10, 2], [2, 10], [10, 10]]) P.px(x, y, '#d8e4ef'); P.px(6, 6, '#1f2a5a'); }
+  if (kind === 'help') { P.rect(4, 2, 4, 1, '#ffd23f'); P.px(3, 3, '#ffd23f'); P.px(8, 3, '#ffd23f'); P.px(8, 4, '#ffd23f'); P.px(7, 5, '#ffd23f'); P.px(6, 6, '#ffd23f'); P.px(6, 7, '#ffd23f'); P.px(6, 9, '#ffd23f'); P.px(6, 10, '#ffd23f'); }
   if (kind === 'lock') { P.ring(6, 4, 2, '#d8e4ef', 1); P.rect(3, 6, 7, 5, '#d8e4ef'); P.px(6, 8, '#1f2a5a'); }
   return outline(c).toDataURL();
 }

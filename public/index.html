@@ -26,27 +26,30 @@
 
     <div id="party"></div>
 
-    <section class="panel" id="mapbox">
-      <h3 id="zone">Camp</h3>
-      <canvas id="mini" width="200" height="200" aria-label="Minimap"></canvas>
-      <button id="online" class="linkish">1 online</button>
-    </section>
+    <div id="rightcol">
+      <section class="panel" id="mapbox">
+        <h3 id="zone">Camp</h3>
+        <canvas id="mini" width="200" height="200" aria-label="Minimap"></canvas>
+        <button id="online" class="linkish">1 online</button>
+      </section>
+      <nav class="panel" id="menubtns" aria-label="Menu">
+        <button class="mbtn" id="b-inv"><img data-ico="bag" alt=""><span>Inventory</span><kbd>Tab</kbd></button>
+        <button class="mbtn" id="b-players"><img data-ico="party" alt=""><span>Party</span><kbd>P</kbd></button>
+        <button class="mbtn" id="b-settings"><img data-ico="gear" alt=""><span>Settings</span><kbd>O</kbd></button>
+        <button class="mbtn" id="b-help"><img data-ico="help" alt=""><span>Help</span><kbd>H</kbd></button>
+      </nav>
+    </div>
 
     <div id="bossbar" class="panel" hidden><h3 id="bossname">Boss</h3><div class="bar hp"><i id="bboss"></i></div></div>
 
-    <div id="skillbar">
-      <button class="skill" id="sk0" title="Primary attack"><img alt=""><kbd>LMB</kbd></button>
+    <div id="skillbar" class="panel">
+      <button class="skill" id="sk3" title="Healing potion"><img alt=""><em id="nhp">0</em><kbd>1</kbd></button>
+      <span class="sep" aria-hidden="true"></span>
+      <button class="skill" id="sk0" title="Primary attack (click to toggle auto-attack)"><img alt=""><kbd>LMB</kbd></button>
       <button class="skill" id="sk1"><img alt=""><span class="cd"></span><kbd>RMB</kbd></button>
       <button class="skill" id="sk2"><img alt=""><span class="cd"></span><kbd>Q</kbd></button>
-      <button class="skill pot" id="sk3" title="Healing potion"><img alt=""><em id="nhp">0</em><kbd>1</kbd></button>
-      <button class="skill pot" id="sk4" title="Mana potion"><img alt=""><em id="nmp">0</em><kbd>2</kbd></button>
-    </div>
-
-    <div id="menubtns">
-      <button class="btn small" id="b-inv">Inventory <kbd>Tab</kbd></button>
-      <button class="btn small" id="b-players">Party <kbd>P</kbd></button>
-      <button class="btn small" id="b-settings">Settings <kbd>O</kbd></button>
-      <button class="btn small" id="b-help">Help <kbd>H</kbd></button>
+      <span class="sep" aria-hidden="true"></span>
+      <button class="skill" id="sk4" title="Mana potion"><img alt=""><em id="nmp">0</em><kbd>2</kbd></button>
     </div>
 
     <section class="panel" id="chat">
