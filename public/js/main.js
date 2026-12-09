@@ -188,7 +188,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyP') UI.toggle('w-players');
   if (e.code === 'KeyO') UI.toggle('w-settings');
   if (e.code === 'KeyH') UI.toggle('w-help');
-  if (e.code === 'KeyE') interact();
+  if (e.code === 'KeyE') useKey();
   if (e.code === 'KeyF') { G.auto = !G.auto; UI.toast(`Auto-attack ${G.auto ? 'on' : 'off'}`); }
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -239,6 +239,22 @@ export function interact(which) {
   if (!k) return;
   if (Math.hypot(G.me.x - NPCS[k].x, G.me.y - NPCS[k].y) > NPC_RANGE) { G.walkTo = { npc: k, x: NPCS[k].x, y: NPCS[k].y + 1 }; return; }
   UI.openNpc(k);
+}
+// E: pick up the hovered or nearest item on the ground; with no loot around, talk to a camp NPC
+function nearestLoot(range) {
+  let best = null, bd = range;
+  for (const it of G.ground) { const d = Math.hypot(it.x - G.me.x, it.y - G.me.y); if (d < bd) { bd = d; best = it; } }
+  return best;
+}
+function useKey() {
+  if (!G.me || G.me.dead) return;
+  const it = (G.hoverLoot && Math.hypot(G.hoverLoot.x - G.me.x, G.hoverLoot.y - G.me.y) < 6 ? G.hoverLoot : null) || nearestLoot(2.2) || (nearNpc() ? null : nearestLoot(5));
+  if (it) {
+    if (Math.hypot(it.x - G.me.x, it.y - G.me.y) < 2.2) G.send({ t: 'pick', id: it.id });
+    else G.walkTo = { id: it.id, x: it.x, y: it.y };
+    return;
+  }
+  interact();
 }
 export function nearNpc() { for (const k in NPCS) if (Math.hypot(G.me.x - NPCS[k].x, G.me.y - NPCS[k].y) < NPC_RANGE) return k; return null; }
 
@@ -355,7 +371,7 @@ function render(now) {
     const ic = itemIcon({ slot: it.slot, kind: it.kind, wt: it.kind, tier: it.tier, leg: it.leg });
     const s = Math.min(1.6, (TS * 0.9) / Math.max(ic.width, ic.height) * 1.2), iw = ic.width * s, ih = ic.height * s;
     g.drawImage(ic, Math.round(x - iw / 2), Math.round(y - ih / 2 - SC * 2), iw, ih);
-    const near = G.me && Math.hypot(G.me.x - it.x, G.me.y - it.y) < 7;
+    const near = G.me && Math.hypot(G.me.x - it.x, G.me.y - it.y) < 7, inReach = G.me && it === nearestLoot(2.2);
     const hov = Math.hypot(wm.x - it.x, wm.y - it.y + 0.3) < 0.6;
     if (hov) G.hoverLoot = it;
     if (near || hov || showAll || it.r >= 2) {
@@ -364,6 +380,7 @@ function render(now) {
       g.fillStyle = hov ? '#2a3570ee' : '#0b0f22d0'; g.fillRect(x - tw / 2, ty - SC * 3.2, tw, SC * 4.2);
       if (hov) { g.strokeStyle = RCOL[it.r]; g.lineWidth = 2; g.strokeRect(x - tw / 2, ty - SC * 3.2, tw, SC * 4.2); }
       g.fillStyle = RCOL[it.r]; g.textAlign = 'center'; g.fillText(it.name, x, ty);
+      if (inReach) label('[E]', x, ty - SC * 4.5, '#ffd23f');
     }
   }
 

@@ -70,7 +70,7 @@ Heroes are saved to `data/players.json`. Set `DATA_FILE=/path/on/a/persistent/di
 | Skill 1 / Skill 2 | right-click or Space / Q | skill buttons |
 | Potions | 1 / 2 | potion buttons |
 | Inventory, players & party, settings, help | Z, P, O, H | buttons |
-| Talk to NPC, pick up loot | E, or click them | tap |
+| Pick up loot, talk to NPCs | E, or click them | tap |
 | Chat | Enter | — |
 
 ## How it's built
