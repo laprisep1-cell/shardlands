@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shardlands</title>
+<meta name="description" content="Shardlands: an online multiplayer pixel-art action RPG with co-op monsters, Diablo-style loot and a grid inventory.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;600;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="game" aria-label="Game world"></canvas>
+
+  <!-- ===== HUD ===== -->
+  <div id="hud" hidden>
+    <section class="panel" id="plate">
+      <h3>Player: <span id="pname">Hero</span></h3>
+      <div class="row"><img class="ico" data-ico="heart" alt=""><span class="lab">HP:</span><div class="bar hp"><i id="bhp"></i><b id="thp"></b></div></div>
+      <div class="row"><img class="ico" data-ico="drop" alt=""><span class="lab">MP:</span><div class="bar mp"><i id="bmp"></i><b id="tmp"></b></div></div>
+      <div class="row"><span class="lab wide">LVL: <b id="plvl">1</b></span><span class="gold"><img class="ico" data-ico="coin" alt=""><b id="pgold">0</b></span></div>
+      <div class="row"><span class="lab">EXP:</span><div class="bar xp"><i id="bxp"></i><b id="txp"></b></div></div>
+    </section>
+
+    <div id="buffs" aria-label="Active buffs"></div>
+    <div id="party"></div>
+    <section class="panel" id="qtrack" hidden aria-label="Quest tracker"></section>
+    <section class="panel" id="rifttrack" hidden><h3 id="rifttitle">Shard Rift</h3><p id="rifttext"></p><div class="bar mp"><i id="riftbar"></i></div><div class="go"><button class="btn small" id="b-riftleave">Leave rift</button></div></section>
+    <section class="panel" id="evtrack" hidden><h3 id="evtitle">Shard Meteor</h3><p id="evtext"></p><div class="bar xp"><i id="evbar"></i></div></section>
+
+    <div id="rightcol">
+      <section class="panel" id="mapbox">
+        <h3 id="zone">Camp</h3>
+        <canvas id="mini" width="200" height="200" aria-label="Minimap"></canvas>
+        <button id="online" class="linkish">1 online</button>
+      </section>
+      <nav class="panel" id="menubtns" aria-label="Menu">
+        <button class="mbtn" id="b-inv"><img data-ico="bag" alt=""><span>Inventory</span><kbd>Tab</kbd></button>
+        <button class="mbtn" id="b-char"><img data-ico="char" alt=""><span>Character</span><kbd>C</kbd></button>
+        <button class="mbtn" id="b-qlog"><img data-ico="quest" alt=""><span>Quests</span><kbd>L</kbd></button>
+        <button class="mbtn" id="b-bounty"><img data-ico="scroll" alt=""><span>Bounties</span><kbd>B</kbd></button>
+        <button class="mbtn" id="b-players"><img data-ico="party" alt=""><span>Party</span><kbd>P</kbd></button>
+        <button class="mbtn" id="b-settings"><img data-ico="gear" alt=""><span>Settings</span><kbd>O</kbd></button>
+        <button class="mbtn" id="b-help"><img data-ico="help" alt=""><span>Help</span><kbd>H</kbd></button>
+      </nav>
+    </div>
+
+    <div id="bossbar" class="panel" hidden><h3 id="bossname">Boss</h3><div class="bar hp"><i id="bboss"></i></div></div>
+
+    <div id="skillbar" class="panel">
+      <button class="skill" id="sk3" title="Healing potion"><img alt=""><em id="nhp">0</em><kbd>1</kbd></button>
+      <span class="sep" aria-hidden="true"></span>
+      <button class="skill" id="sk0" title="Primary attack (click to toggle auto-attack)"><img alt=""><kbd>LMB</kbd></button>
+      <button class="skill" id="sk1"><img alt=""><span class="cd"></span><kbd>RMB</kbd></button>
+      <button class="skill" id="sk2" data-lock="LV5"><img alt=""><span class="cd"></span><kbd>Q</kbd></button>
+      <button class="skill" id="sk5" data-lock="LV12"><img alt=""><span class="cd"></span><kbd>R</kbd></button>
+      <span class="sep" aria-hidden="true"></span>
+      <button class="skill" id="sk4" title="Mana potion"><img alt=""><em id="nmp">0</em><kbd>2</kbd></button>
+    </div>
+
+    <section class="panel" id="chat">
+      <div id="chatlog" aria-live="polite"></div>
+      <form id="chatform"><input id="chatin" maxlength="100" autocomplete="off" placeholder="Press Enter to chat"></form>
+    </section>
+
+    <div id="toasts" aria-live="polite"></div>
+  </div>
+
+  <!-- ===== Windows ===== -->
+  <section class="panel window" id="w-inv" hidden>
+    <header><h3>Inventory</h3><button class="close" data-close="w-inv">Close ✕</button></header>
+    <div class="invtop">
+      <div id="doll">
+        <div class="eq" data-slot="weapon"><span>Weapon</span></div>
+        <div class="eq" data-slot="helm"><span>Helm</span></div>
+        <div class="eq" data-slot="amulet"><span>Amulet</span></div>
+        <div class="eq" data-slot="armor"><span>Armor</span></div>
+        <div class="eq" data-slot="gloves"><span>Gloves</span></div>
+        <div class="eq" data-slot="boots"><span>Boots</span></div>
+        <div class="eq" data-slot="ring1"><span>Ring</span></div>
+        <div class="eq" data-slot="belt"><span>Belt</span></div>
+        <div class="eq" data-slot="ring2"><span>Ring</span></div>
+      </div>
+      <div id="stats"></div>
+    </div>
+    <div class="grid" id="g-inv" data-c="inv"></div>
+    <footer><span class="gold"><img class="ico" data-ico="coin" alt=""><b id="igold">0</b></span><button class="btn small" id="sort-inv">Sort</button></footer>
+    <p class="hint">Drag to move · Right-click to equip, use or sell · Shift + right-click to salvage · Ctrl + click to send to stash · Drag onto the world to drop</p>
+  </section>
+
+  <section class="panel window" id="w-stash" hidden>
+    <header><h3>Stash</h3><button class="close" data-close="w-stash">Close ✕</button></header>
+    <div class="grid" id="g-stash" data-c="stash"></div>
+    <footer><span class="hint">Safe storage for this hero.</span><button class="btn small" id="sort-stash">Sort</button></footer>
+  </section>
+
+  <section class="panel window dialog" id="w-shop" hidden>
+    <header><h3>Pella:</h3><button class="close" data-close="w-shop">Close ✕</button></header>
+    <p class="say">Welcome, hero! Potions for the road, and I'll buy whatever you drag back from the wilds.</p>
+    <div class="qoffer" data-giver="merchant"></div>
+    <div class="shoprow"><img data-pot="hp" alt=""><span>Healing Potion</span><button class="btn small" data-buy="hp" data-n="1">Buy 20g</button><button class="btn small" data-buy="hp" data-n="5">×5</button></div>
+    <div class="shoprow"><img data-pot="mp" alt=""><span>Mana Potion</span><button class="btn small" data-buy="mp" data-n="1">Buy 20g</button><button class="btn small" data-buy="mp" data-n="5">×5</button></div>
+    <p class="hint">While this is open, right-click items in your backpack to sell them.</p>
+    <h4 class="sect">Pets</h4>
+    <div id="pets"></div>
+    <h4 class="sect">Mystery items</h4>
+    <p class="hint">Pay for an unidentified item. Better odds of Rare, Legendary and Set gear than drops.</p>
+    <div id="gamble"></div>
+  </section>
+
+  <section class="panel window dialog" id="w-forge" hidden>
+    <header><h3>Borin:</h3><button class="close" data-close="w-forge">Close ✕</button></header>
+    <p class="say">Bring me gear and materials. I'll reroll its magic, or turn junk into salvage.</p>
+    <div class="qoffer" data-giver="smith"></div>
+    <div class="forgebox">
+      <div id="forgeslot" class="eq"><span>Drop item</span></div>
+      <div id="forgeinfo"><p class="hint">Drag an item from your backpack or doll into the slot.</p></div>
+    </div>
+    <div class="go"><button class="btn" id="b-reforge" disabled>Reforge</button><button class="btn" id="b-salvage" disabled>Salvage</button><button class="btn" id="b-unsocket" hidden>Unsocket</button><button class="btn" id="b-punch" hidden>Add socket</button></div>
+    <h4 class="sect">Gems</h4>
+    <div id="gemlist"><p class="hint">Bring 3 matching gems to combine them into a better one.</p></div>
+    <h4 class="sect">Attributes</h4>
+    <div class="go"><button class="btn small" id="b-respec">Reset attributes</button></div>
+  </section>
+
+  <section class="panel window dialog" id="w-help" hidden>
+    <header><h3>Help</h3><button class="close" data-close="w-help">Close ✕</button></header>
+    <ul class="help">
+      <li><kbd>WASD</kbd> move · <kbd>Mouse</kbd> aim · hold <kbd>LMB</kbd> to attack</li>
+      <li><kbd>RMB</kbd> / <kbd>Space</kbd> skill 1 · <kbd>Q</kbd> skill 2 (level 5) · <kbd>R</kbd> skill 3 (level 12)</li>
+      <li>The Rift Obelisk in camp opens timed Shard Rifts with climbing tiers. Past level 30 you earn Paragon levels.</li>
+      <li>Talk to <b>Elder Maren</b> in camp (look for <b>!</b>) for the story quests. Pella and Borin have side quests. Quests unlock the stash, smith, waypoints, bounties, mystery items, pets and rifts. <kbd>L</kbd> opens the quest log.</li>
+      <li><kbd>C</kbd> character, attributes, achievements &amp; titles · <kbd>B</kbd> bounties · <kbd>E</kbd> at a waypoint stone to travel</li>
+      <li>Shrines give 60s buffs. Shard Meteors crash in the world: defend them through 3 waves for a loot cache. Catch Treasure Goblins before they escape!</li>
+      <li>Drag a gem onto socketed gear to socket it. Champions (blue) roll modifiers like Fast, Vampiric, Armored, Explosive, Frozen and Multishot.</li>
+      <li>Boss lairs are marked on the minimap: Grukk (Lowlands), Elder Treant (Midlands), Lich of Ash (Godlands), the Hollow King (centre).</li>
+      <li><kbd>1</kbd> / <kbd>2</kbd> drink potions · <kbd>F</kbd> auto-attack</li>
+      <li><kbd>Tab</kbd> inventory · <kbd>P</kbd> players &amp; party · <kbd>O</kbd> settings · <kbd>E</kbd> pick up / talk to NPCs · <kbd>Enter</kbd> chat</li>
+      <li>Press <kbd>E</kbd> (or click) to pick up loot. Potions and materials are picked up automatically when you walk over them.</li>
+      <li>Loot is personal: everyone who hits a monster gets their own drops. Drop items on the ground to trade.</li>
+      <li>Rarity: <b class="r0">Normal</b> · <b class="r1">Magic</b> · <b class="r2">Rare</b> · <b class="r3">Legendary</b> · <b class="r4">Set</b> (wear 2 or 4 pieces for bonuses)</li>
+      <li>Camp is safe and heals you. Stash (chest), Pella (merchant) and Borin (smith) live there.</li>
+    </ul>
+  </section>
+
+  <section class="panel window dialog" id="w-settings" hidden>
+    <header><h3>Settings Menu</h3><button class="close" data-close="w-settings">Close ✕</button></header>
+    <label class="toggle"><span>Music</span><input type="checkbox" id="set-music"><i aria-hidden="true"></i></label>
+    <label class="toggle"><span>Sound FX</span><input type="checkbox" id="set-sfx"><i aria-hidden="true"></i></label>
+    <label class="toggle"><span>Damage numbers</span><input type="checkbox" id="set-nums"><i aria-hidden="true"></i></label>
+    <label class="toggle"><span>Tutorial tips</span><input type="checkbox" id="set-tut"><i aria-hidden="true"></i></label>
+    <label class="slider"><span>Volume</span><input type="range" id="set-vol" min="0" max="100" step="5"></label>
+    <div class="go"><button class="btn small" id="b-resetwin">Reset window positions</button><button class="btn small" id="b-resettut">Replay tutorials</button></div>
+    <p class="hint">Drag any window by its title bar to move it.</p>
+  </section>
+
+  <section class="panel window dialog" id="w-char" hidden>
+    <header><h3>Character</h3><button class="close" data-close="w-char">Close ✕</button></header>
+    <p class="say" id="charpts">0 points to spend</p>
+    <div id="attrs"></div>
+    <div id="charstats"></div>
+    <p class="hint">You gain 3 points every level, and 1 per Paragon level after 30. Shift-click to spend 5. Borin the Smith can reset them for gold.</p>
+    <h4 class="sect">Achievements &amp; titles</h4>
+    <div id="achlist"></div>
+  </section>
+
+  <section class="panel window dialog" id="w-elder" hidden>
+    <header><h3>Elder Maren:</h3><button class="close" data-close="w-elder">Close ✕</button></header>
+    <p class="say" id="eldersay">The Shards fell, and the island went mad. I need someone brave. Will you help?</p>
+    <div class="qoffer" data-giver="elder"></div>
+  </section>
+
+  <section class="panel window dialog" id="w-qlog" hidden>
+    <header><h3>Quest Log</h3><button class="close" data-close="w-qlog">Close ✕</button></header>
+    <div id="qlog"></div>
+    <h4 class="sect">Unlocks</h4>
+    <div id="unlocks"></div>
+  </section>
+
+  <section class="panel window dialog" id="w-rift" hidden>
+    <header><h3>Rift Obelisk</h3><button class="close" data-close="w-rift">Close ✕</button></header>
+    <p class="say">Step through to a sealed Shard Rift. Slay monsters to fill the bar, then defeat the Rift Guardian. Beat the clock to unlock the next tier.</p>
+    <div class="riftsel"><button class="btn" id="rt-down" aria-label="Lower tier">−</button><div><b id="rt-tier">Tier 1</b><small id="rt-info"></small></div><button class="btn" id="rt-up" aria-label="Higher tier">+</button></div>
+    <div class="go"><button class="btn" id="b-riftgo">Open rift</button></div>
+    <p class="hint">Party members standing at the obelisk come with you. Monsters scale with the tier; so does the loot.</p>
+  </section>
+
+  <section class="panel window dialog" id="w-bounty" hidden>
+    <header><h3>Bounties</h3><button class="close" data-close="w-bounty">Close ✕</button></header>
+    <div id="blist"></div>
+    <p class="hint">Bounties complete automatically and drop a cache of loot at your feet. Reroll one for 50 gold.</p>
+  </section>
+
+  <section class="panel window dialog" id="w-wp" hidden>
+    <header><h3>Waypoints</h3><button class="close" data-close="w-wp">Close ✕</button></header>
+    <div id="wplist"></div>
+    <p class="hint">Walk past a waypoint stone to unlock it. Travel from any unlocked stone or from camp.</p>
+  </section>
+
+  <section class="panel window dialog" id="w-players" hidden>
+    <header><h3>Players &amp; Party</h3><button class="close" data-close="w-players">Close ✕</button></header>
+    <div id="plist"></div>
+    <h4 class="sect">Hall of Heroes</h4>
+    <ol id="lb"></ol>
+    <div class="go"><button class="btn small" id="b-leave">Leave party</button></div>
+    <p class="hint">Party up to 4: everyone nearby shares XP and gets their own loot from kills. Click a hero in the world to invite them. Chat: /p message (party), /w name message (whisper), /invite name.</p>
+  </section>
+
+  <section class="panel" id="tut" hidden role="status">
+    <h3><img data-ico="help" alt=""> <span id="tut-title">Tip</span></h3>
+    <p id="tut-text"></p>
+    <div class="go"><button class="btn small" id="tut-ok">Got it</button><button class="btn small" id="tut-skip">Skip all tips</button></div>
+  </section>
+
+  <div id="tooltip" hidden></div>
+  <div id="ghost" hidden><img alt=""></div>
+
+  <!-- ===== Menus ===== -->
+  <div class="overlay" id="title">
+    <section class="panel menu">
+      <h1>Shardlands</h1>
+      <p class="tag">Co-op loot hunting</p>
+      <div class="modes" role="group" aria-label="Realm">
+        <button class="mode" data-mode="online" aria-pressed="false">Online</button>
+        <button class="mode" data-mode="solo" aria-pressed="true">Solo</button>
+      </div>
+      <button class="btn big" id="m-new">New Hero</button>
+      <button class="btn big" id="m-cont" hidden>Continue</button>
+      <button class="btn big" id="m-settings">Settings</button>
+      <button class="btn big" id="m-help">Help</button>
+      <p class="hint" id="m-status">Connecting…</p>
+    </section>
+  </div>
+
+  <div class="overlay" id="newhero" hidden>
+    <section class="panel menu wide">
+      <h2>New Hero</h2>
+      <label class="field">Name<input id="nick" maxlength="16" placeholder="2-16 letters" autocomplete="off"></label>
+      <div id="classes"></div>
+      <div class="go"><button class="btn" id="m-start">Start</button><button class="btn" id="m-back">Back</button></div>
+    </section>
+  </div>
+
+  <div class="overlay" id="dialog" hidden>
+    <section class="panel warn">
+      <h3><span class="tri">!</span> <span id="d-title">Warning!</span></h3>
+      <p id="d-text"></p>
+      <div class="go"><button class="btn small" id="d-yes">Yes</button><button class="btn small" id="d-no">No</button></div>
+    </section>
+  </div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
