@@ -2,8 +2,8 @@
 import {
   CLASSES, WEAPONS, GEAR, weaponsFor, affixText, BASE_LABEL, RARITY, itemSize, heroStats, primaryShots, slotsFor,
   EQ_SLOTS, STACKS, FORGE, SALVAGE, isStack, SKILL2_LVL, armorReduce,
-} from '/shared/content.js';
-import { NPCS, NPC_RANGE } from '/shared/world.js';
+} from '../shared/content.js';
+import { NPCS, NPC_RANGE } from '../shared/world.js';
 import { SPR, itemIcon, iconURL, hudIcon } from './art.js';
 
 const $ = (id) => document.getElementById(id);
@@ -13,7 +13,7 @@ const FAMILY_NAME = { staff: 'Staff', wand: 'Wand', orb: 'Orb', bow: 'Bow', cros
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const cell = () => parseInt(getComputedStyle(document.documentElement).getPropertyValue('--cellsz')) || 36;
 
-let G, api, chosen = 0, forgeId = 0, hudT = 0;
+let G, api, chosen = 0, forgeId = 0, hudT = 0, mode = 'solo', userPicked = false;
 export const bubbles = new Map();
 
 // ---------- setup ----------
@@ -24,13 +24,13 @@ export function init(game, fns) {
   $('sk3').querySelector('img').src = iconURL({ slot: 'potion', kind: 'hp' });
   $('sk4').querySelector('img').src = iconURL({ slot: 'potion', kind: 'mp' });
   buildClasses();
-  const last = api.lastHero();
-  if (last) { $('m-cont').hidden = false; $('m-cont').textContent = `Continue ${last}`; }
-  $('m-cont').onclick = () => api.join(last, 0);
+  for (const b of document.querySelectorAll('.mode')) b.onclick = () => { userPicked = true; setMode(b.dataset.mode); };
+  setMode('solo');
+  $('m-cont').onclick = () => { const last = api.lastHero(mode); if (last) api.join(last, 0, mode); };
   $('m-new').onclick = () => { $('title').hidden = true; $('newhero').hidden = false; $('nick').focus(); };
   $('m-back').onclick = () => { $('newhero').hidden = true; $('title').hidden = false; };
   $('m-help').onclick = () => toggle('w-help');
-  $('m-start').onclick = () => { const n = $('nick').value.trim(); if (!/^[A-Za-z0-9 _-]{2,16}$/.test(n)) return dialog('Warning!', 'Names are 2-16 letters, numbers, spaces, - or _.', 'OK', null); api.join(n, chosen); };
+  $('m-start').onclick = () => { const n = $('nick').value.trim(); if (!/^[A-Za-z0-9 _-]{2,16}$/.test(n)) return dialog('Warning!', 'Names are 2-16 letters, numbers, spaces, - or _.', 'OK', null); api.join(n, chosen, mode); };
   $('nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('m-start').click(); });
   for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => close(b.dataset.close);
   $('b-inv').onclick = () => toggle('w-inv'); $('b-help').onclick = () => toggle('w-help');
@@ -45,6 +45,20 @@ export function init(game, fns) {
   initDrag();
 }
 export function setStatus(t) { $('m-status').textContent = t; }
+function setMode(m) {
+  mode = m;
+  for (const b of document.querySelectorAll('.mode')) b.setAttribute('aria-pressed', b.dataset.mode === m);
+  const last = api.lastHero(m);
+  $('m-cont').hidden = !last; if (last) $('m-cont').textContent = `Continue ${last}`;
+}
+// Online button follows the server connection; solo always works
+export function setOnline(ok, text) {
+  setStatus(text);
+  const b = document.querySelector('.mode[data-mode=online]');
+  b.disabled = !ok;
+  if (ok && !userPicked) setMode('online');
+  if (!ok && mode === 'online') setMode('solo');
+}
 function buildClasses() {
   $('classes').innerHTML = CLASSES.map((k, i) => `<button class="cls" aria-pressed="${i === chosen}"><canvas width="10" height="11"></canvas><b>${k.name}</b><span>${k.desc}</span><span class="wps"></span><span>${k.s1.name} · ${k.s2.name}</span></button>`).join('');
   [...$('classes').children].forEach((b, i) => {

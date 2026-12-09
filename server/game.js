@@ -6,7 +6,6 @@ import {
 } from '../shared/content.js';
 import { rollDrops, starterWeapon, makeItem, makeStack, sellPrice } from './loot.js';
 import { addItem, findItem, removeItem, blockers, inBounds, fits, findSpot, countKind, takeKind, sortContainer } from './inventory.js';
-import { Store } from './store.js';
 
 const DT = 1 / TICK;
 const PI2 = Math.PI * 2;
@@ -44,11 +43,11 @@ export class Game {
     const key = name.toLowerCase();
     let h = this.store.get(key);
     if (h) {
-      if (h.tokenHash !== Store.hashToken(token)) return this.err(ws, 'That name belongs to another hero. Pick a new name, or use Continue on the browser that created it.');
+      if (h.tokenHash !== this.store.hash(token)) return this.err(ws, 'That name belongs to another hero. Pick a new name, or use Continue on the browser that created it.');
     } else {
       if (cls < 0 || cls > 2) return this.err(ws, 'Pick a class.');
       h = {
-        name, key, tokenHash: Store.hashToken(token), cls, lvl: 1, xp: 0, gold: 25, kills: 0, deaths: 0, created: Date.now(),
+        name, key, tokenHash: this.store.hash(token), cls, lvl: 1, xp: 0, gold: 25, kills: 0, deaths: 0, created: Date.now(),
         eq: { weapon: starterWeapon(cls) },
         inv: { w: INV_W, h: INV_H, items: [] },
         stash: { w: STASH_W, h: STASH_H, items: [] },

@@ -1,8 +1,10 @@
 // Shardlands client: connects to the server, predicts your movement, renders the shared world.
-import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, biomeAt, solid, blocksShot, inCamp, moveObj } from '/shared/world.js';
-import { CLASSES, primaryShots, MONSTERS, TICK, SKILL2_LVL } from '/shared/content.js';
+import { N, C, SPAWN, NPCS, NPC_RANGE, ZONE, biomeAt, solid, blocksShot, inCamp, moveObj } from '../shared/world.js';
+import { CLASSES, primaryShots, MONSTERS, TICK, SKILL2_LVL } from '../shared/content.js';
 import { SPR, buildMaps, itemIcon } from './art.js';
 import * as UI from './ui.js';
+import { SERVER_URL } from './config.js';
+import { startLocal } from './local.js';
 
 const $ = (id) => document.getElementById(id);
 const cv = $('game'), g = cv.getContext('2d');
@@ -38,25 +40,35 @@ function tokenFor(name) {
   }
   return all[key].token;
 }
-export function lastHero() { const k = store.get('shard.last', null); const all = store.get('shard.heroes', {}); return k && all[k] ? all[k].name : null; }
+export function lastHero(mode) { const k = store.get('shard.last.' + mode, null); const all = store.get('shard.heroes', {}); return k && all[k] ? all[k].name : null; }
 
 // ---------- networking ----------
-let pendingJoin = null;
-function connect() {
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  G.ws = ws;
-  ws.onopen = () => { G.online = true; UI.setStatus('Connected to the realm'); if (pendingJoin) G.send(pendingJoin); };
+// Online: a Shardlands server (same host, config.js, or ?server=). Solo: the engine runs in this tab.
+const qs = new URLSearchParams(location.search);
+const sameHost = /github\.io$/.test(location.hostname) || location.protocol === 'file:' ? '' : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+const ONLINE_URL = qs.get('server') || SERVER_URL || sameHost;
+let pendingJoin = null, onlineWs = null, localWs = null, retry = 3000;
+G.mode = 'solo';
+function connectOnline() {
+  if (!ONLINE_URL) { UI.setOnline(false, 'Solo realm (no multiplayer server set)'); return; }
+  let ws;
+  try { ws = new WebSocket(ONLINE_URL); } catch { UI.setOnline(false, 'Server address is invalid'); return; }
+  onlineWs = ws;
+  ws.onopen = () => { G.online = true; retry = 3000; UI.setOnline(true, 'Online realm connected'); if (pendingJoin && G.mode === 'online') ws.send(JSON.stringify(pendingJoin)); };
   ws.onclose = () => {
-    G.online = false;
-    if (G.inGame) UI.dialog('Connection lost', 'The realm went quiet. Reconnect?', 'Reconnect', null).then(() => location.reload());
-    else { UI.setStatus('Server unreachable, retrying…'); setTimeout(connect, 2000); }
+    const was = G.online; G.online = false;
+    if (G.inGame && G.mode === 'online') UI.dialog('Connection lost', 'The realm went quiet. Reconnect?', 'Reconnect', null).then(() => location.reload());
+    else { UI.setOnline(false, was ? 'Online realm lost, retrying…' : 'Online realm unreachable, solo is ready'); setTimeout(connectOnline, retry); retry = Math.min(30000, retry * 1.6); }
   };
-  ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); };
+  ws.onmessage = onRaw;
 }
-export function join(name, cls) {
+function onRaw(ev) { let m; try { m = JSON.parse(ev.data); } catch { return; } onMsg(m); }
+export function join(name, cls, mode) {
+  G.mode = mode;
   pendingJoin = { t: 'join', name, cls, token: tokenFor(name) };
-  store.set('shard.last', name.toLowerCase());
-  if (G.online) G.send(pendingJoin);
+  store.set('shard.last.' + mode, name.toLowerCase());
+  if (mode === 'solo') { if (!localWs) localWs = startLocal(onRaw); G.ws = localWs; G.send(pendingJoin); }
+  else { G.ws = onlineWs; if (G.online) G.send(pendingJoin); }
 }
 
 function onMsg(m) {
@@ -400,5 +412,5 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 UI.init(G, { join, skill, interact, lastHero, zoneAt: (x, y) => ZONE[biomeAt(x, y)] || '' });
-connect();
+connectOnline();
 requestAnimationFrame(loop);

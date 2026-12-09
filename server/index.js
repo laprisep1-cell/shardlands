@@ -11,14 +11,18 @@ import { TICK } from '../shared/content.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 8080;
 const DATA = process.env.DATA_FILE || path.join(ROOT, 'data', 'players.json');
+const ENGINE = new Set(['game.js', 'loot.js', 'inventory.js']);
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json' };
 
 // Static files: /shared/* from shared/, everything else from public/
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent((req.url || '/').split('?')[0]);
   if (url === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(`ok ${game.players.size} online`); }
-  const base = url.startsWith('/shared/') ? path.join(ROOT, 'shared') : path.join(ROOT, 'public');
-  const rel = url.startsWith('/shared/') ? url.slice('/shared/'.length) : url === '/' ? 'index.html' : url.slice(1);
+  // The browser also loads the (Node-free) game engine for solo play: /server/{game,loot,inventory}.js
+  if (url.startsWith('/server/') && !ENGINE.has(url.slice('/server/'.length))) { res.writeHead(404); return res.end(); }
+  const dir = url.startsWith('/shared/') ? 'shared' : url.startsWith('/server/') ? 'server' : null;
+  const base = dir ? path.join(ROOT, dir) : path.join(ROOT, 'public');
+  const rel = dir ? url.slice(dir.length + 2) : url === '/' ? 'index.html' : url.slice(1);
   const file = path.resolve(base, rel);
   if (!file.startsWith(base + path.sep)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {

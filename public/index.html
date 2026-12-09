@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;500;600;700&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
@@ -120,7 +120,11 @@
   <div class="overlay" id="title">
     <section class="panel menu">
       <h1>Shardlands</h1>
-      <p class="tag">Online co-op loot hunting</p>
+      <p class="tag">Co-op loot hunting</p>
+      <div class="modes" role="group" aria-label="Realm">
+        <button class="mode" data-mode="online" aria-pressed="false">Online</button>
+        <button class="mode" data-mode="solo" aria-pressed="true">Solo</button>
+      </div>
       <button class="btn big" id="m-new">New Hero</button>
       <button class="btn big" id="m-cont" hidden>Continue</button>
       <button class="btn big" id="m-help">Help</button>
@@ -145,6 +149,6 @@
     </section>
   </div>
 </div>
-<script type="module" src="/js/main.js"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>

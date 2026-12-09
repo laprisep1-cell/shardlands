@@ -1,5 +1,5 @@
 // All pixel art is drawn in code: sprites from tiny string maps, item icons from shape recipes.
-import { N, tiles, biome, hash, WATER, SAND, GRASS, FOREST, GOD, ARENA, TREE, ROCK, CAMP } from '/shared/world.js';
+import { N, tiles, biome, hash, WATER, SAND, GRASS, FOREST, GOD, ARENA, TREE, ROCK, CAMP } from '../shared/world.js';
 
 const OUTLINE = '#100c1e';
 
