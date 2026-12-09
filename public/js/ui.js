@@ -3,7 +3,7 @@ import {
   CLASSES, WEAPONS, GEAR, weaponsFor, affixText, BASE_LABEL, RARITY, itemSize, heroStats, primaryShots, slotsFor,
   EQ_SLOTS, STACKS, FORGE, SALVAGE, isStack, SKILL2_LVL, SKILL3_LVL, armorReduce, RARITY_COL, SELL_MULT, ATTRS, pointsLeft, respecCost,
   GEMS, gemText, combineCost, unsocketCost, SETS, SHRINE_TYPES, GAMBLE_SLOTS, gamblePrice,
-  RIFT_TIME, riftLevel, riftCost, PETS, MAX_SOCKETS, punchCost, ACHIEVEMENTS,
+  RIFT_TIME, riftLevel, riftCost, PETS, MAX_SOCKETS, punchCost, ACHIEVEMENTS, QUESTS, QUEST_BY_ID, questObjText, UNLOCKS,
 } from '../shared/content.js';
 import { NPCS, NPC_RANGE, WAYPOINTS } from '../shared/world.js';
 import { SPR, itemIcon, iconURL, hudIcon } from './art.js';
@@ -64,9 +64,16 @@ export function init(game, fns) {
     G.send({ t: 'chat', m: t });
   });
   initDrag();
+  initWindowDrag();
+  $('b-qlog').onclick = () => toggle('w-qlog');
+  $('tut-ok').onclick = nextTutorial;
+  $('tut-skip').onclick = () => { settings.tut = false; saveSettings(); $('set-tut').checked = false; tutQueue.length = 0; $('tut').hidden = true; };
+  $('b-resetwin').onclick = () => { winPos = {}; try { localStorage.removeItem('shard.winpos'); } catch {} for (const w of document.querySelectorAll('.window')) { w.style.left = w.style.top = w.style.right = w.style.transform = ''; } toast('Window positions reset'); };
+  $('b-resettut').onclick = () => { tutSeen = {}; saveTut(); settings.tut = true; saveSettings(); $('set-tut').checked = true; toast('Tutorial tips will show again'); };
   // settings menu
   const bind = (id, key) => { const el = $(id); el.checked = settings[key]; el.onchange = () => { settings[key] = el.checked; saveSettings(); sfx('click'); }; };
-  bind('set-music', 'music'); bind('set-sfx', 'sfx'); bind('set-nums', 'nums');
+  if (settings.tut === undefined) settings.tut = true;
+  bind('set-music', 'music'); bind('set-sfx', 'sfx'); bind('set-nums', 'nums'); bind('set-tut', 'tut');
   $('set-vol').value = Math.round(settings.vol * 100);
   $('set-vol').oninput = () => { settings.vol = $('set-vol').value / 100; saveSettings(); };
   $('m-settings').onclick = () => toggle('w-settings'); $('b-settings').onclick = () => toggle('w-settings');
@@ -106,7 +113,8 @@ export function enterGame(hero) {
   $('sk2').querySelector('img').src = iconURL(sk[1]); $('sk2').title = `${k.s2.name}: ${k.s2.desc} (${k.s2.cost} MP, level ${SKILL2_LVL})`;
   const s3 = [{ slot: 'mat', kind: 'ember' }, { slot: 'weapon', wt: 'crossbow', tier: 3 }, { slot: 'weapon', wt: 'axe', tier: 3 }][hero.cls];
   $('sk5').querySelector('img').src = iconURL(s3); $('sk5').title = `${k.s3.name}: ${k.s3.desc} (${k.s3.cost} MP, level ${SKILL3_LVL})`;
-  addChat('', `Welcome to Shardlands, ${hero.name}. Head north out of camp to hunt.`, false, true);
+  addChat('', `Welcome to Shardlands, ${hero.name}. Talk to Elder Maren in camp to begin your journey.`, false, true);
+  setTimeout(() => tutorial('welcome'), 800);
 }
 
 // ---------- toasts, chat, dialogs ----------
@@ -133,13 +141,21 @@ export function dialog(title, text, yes = 'Yes', no = 'No') {
 export function closeDialog() { $('dialog').hidden = true; dlgResolve = null; }
 
 // ---------- windows ----------
-const WINS = ['w-inv', 'w-stash', 'w-shop', 'w-forge', 'w-help', 'w-players', 'w-settings', 'w-char', 'w-bounty', 'w-wp', 'w-rift'];
-export function open(id) { $(id).hidden = false; if (['w-char', 'w-bounty', 'w-wp', 'w-shop', 'w-rift'].includes(id)) setTimeout(renderPanels); if (id === 'w-players') setTimeout(renderPlayers); if (id === 'w-stash' || id === 'w-shop' || id === 'w-forge') $('w-inv').hidden = false; renderInventory(); }
+const WINS = ['w-inv', 'w-stash', 'w-shop', 'w-forge', 'w-help', 'w-players', 'w-settings', 'w-char', 'w-bounty', 'w-wp', 'w-rift', 'w-elder', 'w-qlog'];
+export function open(id) {
+  if (id === 'w-bounty' && !isOpen('bounties')) return lockedNotice('bounties');
+  if (id === 'w-inv') tutorial('inventory');
+  if (id === 'w-char') tutorial('character');
+  $(id).hidden = false; placeWindow(id); if (['w-elder', 'w-qlog'].includes(id)) setTimeout(renderQuests); if (['w-char', 'w-bounty', 'w-wp', 'w-shop', 'w-rift'].includes(id)) setTimeout(renderPanels); if (id === 'w-players') setTimeout(renderPlayers); if (id === 'w-stash' || id === 'w-shop' || id === 'w-forge') $('w-inv').hidden = false; renderInventory(); }
 export function close(id) { $(id).hidden = true; if (id === 'w-forge') { forgeId = 0; } hideTip(); }
 export function toggle(id) { if ($(id).hidden) open(id); else close(id); }
 export function closeAll() { for (const w of WINS) close(w); }
 export function openNpc(k) {
-  for (const w of ['w-stash', 'w-shop', 'w-forge', 'w-rift']) close(w);
+  for (const w of ['w-stash', 'w-shop', 'w-forge', 'w-rift', 'w-elder']) close(w);
+  const feat = { stash: 'stash', smith: 'smith', rift: 'rift' }[k];
+  if (k === 'smith' && !isOpen('smith')) { open('w-forge'); renderQuests(); return; } // Borin still gives quests
+  if (feat && !isOpen(feat)) return lockedNotice(feat);
+  if (k === 'elder') { open('w-elder'); return; }
   if (k === 'rift') { riftTier = (G.hero.riftMax || 0) + 1; open('w-rift'); return; }
   open({ stash: 'w-stash', merchant: 'w-shop', smith: 'w-forge' }[k]);
   if (k === 'smith') renderForge();
@@ -192,6 +208,11 @@ export function tick(dt) {
   if (!$('w-shop').hidden && far('merchant')) close('w-shop');
   if (!$('w-forge').hidden && far('smith')) close('w-forge');
   if (!$('w-rift').hidden && far('rift')) close('w-rift');
+  if (!$('w-elder').hidden && far('elder')) close('w-elder');
+  for (const [b, f] of [['b-bounty', 'bounties']]) $(b).classList.toggle('locked', !isOpen(f));
+  renderTracker();
+  const smithOff = !isOpen('smith');
+  for (const el of $('w-forge').querySelectorAll('.forgebox, .go, #gemlist, .sect')) el.classList.toggle('lockedsec', smithOff);
 }
 
 // ---------- inventory rendering ----------
@@ -233,6 +254,7 @@ export function renderInventory() {
   renderStats();
   if (!$('w-forge').hidden) renderForge();
   renderPanels();
+  renderQuests();
 }
 function dps(st, cls) {
   const shots = primaryShots(cls, st.weaponLeg, st.wt);
@@ -472,6 +494,7 @@ export function renderPanels() {
     $('b-riftgo').disabled = (G.meArr ? G.meArr[7] : 0) < riftCost(riftTier);
   }
   if (!$('w-shop').hidden) {
+    $('gamble').classList.toggle('lockedsec', !isOpen('gamble')); $('pets').classList.toggle('lockedsec', !isOpen('pets'));
     const owned = G.hero.pets || [];
     $('pets').innerHTML = Object.entries(PETS).map(([k, P]) => `<div class="petrow"><canvas width="10" height="9" data-pet="${k}"></canvas><div><b>${P.name}</b><small>${P.desc}</small></div><button class="btn small" data-buypet="${k}">${G.hero.pet === k ? 'Following' : owned.includes(k) ? 'Summon' : `${P.price}g`}</button></div>`).join('');
     for (const c of $('pets').querySelectorAll('[data-pet]')) c.getContext('2d').drawImage(SPR[c.dataset.pet], 0, 0);
@@ -530,4 +553,131 @@ export async function offerInvite(p) {
 export async function partyInvite(id, name) {
   const ok = await dialog('Party invite', `${name} invites you to their party.`, 'Accept', 'Decline');
   G.send({ t: ok ? 'pacc' : 'pdec', id });
+}
+
+// ---------- feature locks ----------
+export const isOpen = (feat) => (G.hero.unlocks || []).includes(feat);
+export function lockedNotice(feat) {
+  const q = QUEST_BY_ID[UNLOCKS[feat].quest];
+  dialog('Locked', `${UNLOCKS[feat].name} unlocks when you complete "${q.title}" for Elder Maren.`, 'OK', null);
+}
+
+// ---------- quests ----------
+const qState = (q) => {
+  const h = G.hero.quests || { active: {}, done: [] };
+  if (h.done.includes(q.id)) return 'done';
+  if (q.id in h.active) return h.active[q.id] >= q.obj.n ? 'ready' : 'active';
+  if (!q.req || h.done.includes(q.req)) return 'avail';
+  return 'hidden';
+};
+// '!' = a quest to pick up here, '?' = a quest ready to hand in
+export function npcMark(k) {
+  if (!G.hero.quests) return '';
+  let mark = '';
+  for (const q of QUESTS) if (q.giver === k) { const st = qState(q); if (st === 'ready') return '?'; if (st === 'avail') mark = '!'; }
+  return mark;
+}
+const unlockText = (q) => Object.values(UNLOCKS).filter((u) => u.quest === q.id).map((u) => u.name).join(', ');
+const rewardText = (q) => `${q.reward.gold} gold${q.reward.item ? ` + ${q.reward.item === 'gem' ? 'a gem' : `a ${q.reward.item} item`}` : ''}`;
+function questCard(q, st) {
+  const h = G.hero.quests, have = h.active[q.id] || 0, un = unlockText(q);
+  const lvlWarn = G.meArr && G.meArr[6] < q.lvl ? ` · recommended level ${q.lvl}` : '';
+  return `<div class="qcard ${st}"><b>${esc(q.title)}</b><p>${esc(q.text)}</p>
+    <div>${esc(questObjText(q))}${lvlWarn}</div>
+    ${st !== 'avail' ? `<div class="bar xp"><i style="width:${(Math.min(have, q.obj.n) / q.obj.n) * 100}%"></i><b>${Math.min(have, q.obj.n)}/${q.obj.n}</b></div>` : ''}
+    <footer><span>Reward: ${rewardText(q)}${un ? ` · <b>Unlocks ${esc(un)}</b>` : ''}</span>
+    ${st === 'avail' ? `<button class="btn small" data-qa="${q.id}">Accept</button>` : st === 'ready' ? `<button class="btn small" data-qt="${q.id}">Complete</button>` : ''}</footer></div>`;
+}
+export function renderQuests() {
+  if (!G.hero.quests) return;
+  for (const box of document.querySelectorAll('.qoffer')) {
+    if (box.closest('.window').hidden) continue;
+    const giver = box.dataset.giver, list = QUESTS.filter((q) => q.giver === giver).map((q) => [q, qState(q)]).filter(([, st]) => st === 'avail' || st === 'ready' || st === 'active');
+    list.sort((a, b) => ['ready', 'avail', 'active'].indexOf(a[1]) - ['ready', 'avail', 'active'].indexOf(b[1]));
+    box.innerHTML = list.map(([q, st]) => questCard(q, st)).join('');
+    if (giver === 'elder') $('eldersay').textContent = G.hero.quests.done.includes('q15') ? 'You saved us, hero. The rifts still call to the brave.' : list.length ? 'The Shards fell, and the island went mad. I need someone brave.' : 'Come back when you are stronger. There is more to do.';
+  }
+  if (!$('w-qlog').hidden) {
+    const act = QUESTS.filter((q) => ['active', 'ready'].includes(qState(q)));
+    $('qlog').innerHTML = act.map((q) => questCard(q, qState(q)).replace(/<button[^>]*>[^<]*<\/button>/, `<span>${qState(q) === 'ready' ? `Return to ${NPCS[q.giver].name}` : `From ${NPCS[q.giver].name}`}</span>`)).join('') || `<p class="hint">No active quests. Look for <b>!</b> over Elder Maren, Pella and Borin in camp.</p>`;
+    $('unlocks').innerHTML = Object.entries(UNLOCKS).map(([f, u]) => `<span class="${isOpen(f) ? '' : 'off'}">${isOpen(f) ? '✓' : '🔒'} ${esc(u.name.split(' (')[0])}</span>`).join('');
+  }
+  for (const b of document.querySelectorAll('[data-qa]')) b.onclick = () => G.send({ t: 'qaccept', id: b.dataset.qa });
+  for (const b of document.querySelectorAll('[data-qt]')) b.onclick = () => G.send({ t: 'qturnin', id: b.dataset.qt });
+}
+function renderTracker() {
+  const act = QUESTS.filter((q) => ['active', 'ready'].includes(qState(q))).slice(0, 4);
+  const box = $('qtrack'); box.hidden = !act.length;
+  const html = act.map((q) => { const n = Math.min(G.hero.quests.active[q.id], q.obj.n); return `<div><b>${esc(q.title)}</b>${n >= q.obj.n ? `<span class="ready">Return to ${esc(NPCS[q.giver].name)}</span>` : `${esc(questObjText(q))} (${n}/${q.obj.n})`}</div>`; }).join('');
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+
+// ---------- tutorials: one-time tips, queued so they never stack ----------
+const TUTS = {
+  welcome: ['Welcome, hero!', 'Move with WASD and hold the left mouse button to attack. Talk to Elder Maren in camp (the "!" marker) with E to start your quests.'],
+  loot: ['Loot!', 'Monsters dropped items. Press E or click an item to pick it up. Colours show rarity: blue Magic, yellow Rare, orange Legendary, green Set.'],
+  inventory: ['Your inventory', 'Drag items to move them. Right-click to equip or drink potions. Hover an item to compare it with what you wear.'],
+  lowhp: ['Low health!', 'Press 1 to drink a healing potion (2 for mana). Step out of combat for a few seconds and you regenerate quickly. Camp heals you fully.'],
+  levelup: ['Level up!', 'You grow stronger every level. Your second skill unlocks at level 5 (Q) and your third at level 12 (R).'],
+  character: ['Character', 'Spend attribute points here: Might for damage, Agility for speed, Vitality for life, Spirit for mana.'],
+  champion: ['Champions', 'Blue-named champion packs are tougher and carry modifiers like Fast or Vampiric, but they drop much better loot.'],
+  goblin: ['Treasure Goblin!', 'A Treasure Goblin is fleeing! Catch it within 30 seconds for a pile of loot.'],
+  boss: ['Boss fight', 'Bosses have attack phases. Watch the bullet patterns, keep moving, and drink potions early.'],
+  party: ['Other heroes', 'Other players share this world. Click a hero to invite them to a party: you share XP and each get your own loot.'],
+  shrine: ['Shrines', 'Walk into a glowing shrine for a 60-second buff. Each shrine recharges after use.'],
+  waypoint: ['Waypoints', 'Walk past a waypoint stone to unlock it. Once waypoints are unlocked by quest, press E at a stone to travel.'],
+  meteor: ['Shard Meteor!', 'A meteor crashed nearby (marked on the minimap). Go to it and defend it through 3 waves for a loot cache.'],
+  rift: ['Shard Rift', 'Kill monsters to fill the bar, then defeat the Rift Guardian before the timer ends to unlock the next tier.'],
+  death: ['You fell', 'You respawn in camp and lose 10% of your gold. Buy potions from Pella and upgrade your gear before heading back.'],
+  quest: ['Quests', 'Your active quests show on the left. Press L for the quest log. Return to the quest giver when the bar is full.'],
+  unlock_stash: ['Stash unlocked', 'The chest in camp stores items safely. Ctrl+click items to move them between your backpack and stash.'],
+  unlock_attr: ['Attributes unlocked', 'Press C to spend your attribute points. You get 3 points every level.'],
+  unlock_smith: ['Blacksmith unlocked', 'Borin salvages items into materials (Shift+right-click), reforges stats, adds sockets and combines gems.'],
+  unlock_waypoints: ['Waypoint travel unlocked', 'Press E at any waypoint stone you have found to travel between them.'],
+  unlock_bounties: ['Bounties unlocked', 'Press B for 3 bounties at a time. They pay gold, XP and a loot cache.'],
+  unlock_gamble: ['Mystery items unlocked', 'Pella sells mystery items for any slot, with better odds of Rare, Legendary and Set gear.'],
+  unlock_pets: ['Pets unlocked', 'Pella sells pets that follow you and pick up potions, gems and materials.'],
+  unlock_rift: ['Shard Rifts unlocked', 'Use the Rift Obelisk in camp to open timed dungeons. Clear them fast to climb tiers.'],
+};
+let tutSeen = (() => { try { return JSON.parse(localStorage.getItem('shard.tut')) || {}; } catch { return {}; } })();
+const saveTut = () => { try { localStorage.setItem('shard.tut', JSON.stringify(tutSeen)); } catch {} };
+const tutQueue = [];
+export function tutorial(id) {
+  if (!TUTS[id] || tutSeen[id] || settings.tut === false || tutQueue.includes(id)) return;
+  tutQueue.push(id);
+  if ($('tut').hidden) nextTutorial(true);
+}
+function nextTutorial(first) {
+  if (first !== true && tutQueue.length) { tutSeen[tutQueue.shift()] = 1; saveTut(); }
+  if (!tutQueue.length) { $('tut').hidden = true; return; }
+  const [title, text] = TUTS[tutQueue[0]];
+  $('tut-title').textContent = title; $('tut-text').textContent = text; $('tut').hidden = false;
+}
+
+// ---------- draggable windows (positions remembered) ----------
+let winPos = (() => { try { return JSON.parse(localStorage.getItem('shard.winpos')) || {}; } catch { return {}; } })();
+function placeWindow(id) {
+  const p = winPos[id], w = $(id); if (!p) return;
+  const r = w.getBoundingClientRect();
+  Object.assign(w.style, { left: `${Math.max(0, Math.min(innerWidth - 80, p.x))}px`, top: `${Math.max(0, Math.min(innerHeight - 40, p.y))}px`, right: 'auto', transform: 'none' });
+}
+function initWindowDrag() {
+  for (const w of document.querySelectorAll('.window')) {
+    const head = w.querySelector('header'); if (!head) continue;
+    head.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      e.preventDefault();
+      const r = w.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      Object.assign(w.style, { left: `${r.left}px`, top: `${r.top}px`, right: 'auto', transform: 'none' });
+      w.classList.add('moving'); head.setPointerCapture(e.pointerId);
+      const move = (ev) => { w.style.left = `${Math.max(-r.width + 80, Math.min(innerWidth - 80, ev.clientX - dx))}px`; w.style.top = `${Math.max(0, Math.min(innerHeight - 40, ev.clientY - dy))}px`; };
+      const up = () => {
+        head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); w.classList.remove('moving');
+        winPos[w.id] = { x: parseFloat(w.style.left), y: parseFloat(w.style.top) };
+        try { localStorage.setItem('shard.winpos', JSON.stringify(winPos)); } catch {}
+      };
+      head.addEventListener('pointermove', move); head.addEventListener('pointerup', up);
+    });
+    head.addEventListener('dblclick', () => { delete winPos[w.id]; w.style.left = w.style.top = w.style.right = w.style.transform = ''; try { localStorage.setItem('shard.winpos', JSON.stringify(winPos)); } catch {} });
+  }
 }

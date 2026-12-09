@@ -259,3 +259,28 @@ kbd { display: inline-block; min-width: 20px; padding: 0 4px; font: 700 11px/16p
 .ach.off { opacity: .5; } .ach small { display: block; font-weight: 500; color: #3a4a80; }
 .ach button { min-height: 28px; font-size: 11px; padding: 2px 6px; }
 #w-rift { z-index: 6; }
+
+/* ---------- quests, tutorials, dragging ---------- */
+.window header { cursor: grab; touch-action: none; } .window.moving header { cursor: grabbing; } .window.moving { opacity: .92; }
+#qtrack { position: absolute; left: 12px; top: 176px; width: 240px; padding: 6px 8px; display: grid; gap: 5px; font-size: 12px; }
+#party:not(:empty) ~ #qtrack { top: auto; bottom: 200px; }
+#qtrack b { display: block; font-size: 13px; color: var(--navy); }
+#qtrack .ready { color: #1f9a4a; font-weight: 700; }
+.qoffer { display: grid; gap: 6px; margin-bottom: 8px; } .qoffer:empty { display: none; }
+.qcard { padding: 6px 8px; background: #fff8dc; border: 2px solid var(--navy); border-radius: 6px; font-size: 13px; }
+.qcard.ready { background: #e2f8e2; } .qcard.active { background: var(--panel-hi); }
+.qcard b { display: block; font-size: 15px; } .qcard p { margin: 2px 0 4px; font-weight: 500; }
+.qcard footer { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 0; font-size: 12px; }
+.qcard .bar { height: 12px; margin: 4px 0; }
+#qlog { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; }
+#unlocks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 13px; }
+#unlocks span { padding: 2px 6px; border: 2px solid var(--navy); border-radius: 5px; background: var(--panel-hi); }
+#unlocks span.off { opacity: .55; background: var(--panel-lo); }
+.mbtn.locked { opacity: .55; }
+#tut { position: absolute; left: 50%; bottom: 104px; transform: translateX(-50%); width: min(440px, calc(100vw - 24px)); z-index: 15; padding: 10px 14px; }
+#tut h3 { display: flex; align-items: center; gap: 6px; font-size: 16px; } #tut h3 img { width: 18px; height: 18px; image-rendering: pixelated; }
+#tut p { margin: 6px 0 0; font-size: 15px; font-weight: 500; } #tut .go { margin-top: 8px; justify-content: flex-end; }
+#w-elder, #w-qlog { z-index: 6; }
+@media (max-width: 820px) { #qtrack { display: none; } #tut { bottom: 150px; } }
+.lockedsec { opacity: .4; pointer-events: none; position: relative; }
+.lockedsec::before { content: 'Unlocks through quests'; position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; z-index: 1; color: var(--navy); }

@@ -23,7 +23,7 @@ export const G = {
   players: new Map(), enemies: new Map(), ground: [], ebs: new Map(), pbs: [], fx: [], aoes: [],
   auto: false, walkTo: null, hoverLoot: null, hoverNpc: null, hoverPlayer: null,
   party: [], who: [], tpCd: 0, seenGround: new Set(),
-  buffs: [], shrineReady: SHRINES.map(() => 1), event: null, lb: [], hero: { attr: {}, wps: ['camp'], bounties: [] },
+  buffs: [], shrineReady: SHRINES.map(() => 1), event: null, lb: [], hero: { attr: {}, wps: ['camp'], bounties: [], quests: { active: {}, done: [] }, unlocks: [] },
   send(o) { if (G.ws && G.ws.readyState === 1) G.ws.send(JSON.stringify(o)); },
 };
 let SC = 4, TS = 32, shake = 0, hurtFlash = 0;
@@ -84,7 +84,7 @@ function onMsg(m) {
     return;
   }
   if (m.t === 'pos') { if (G.me) { G.me.x = m.x; G.me.y = m.y; } if (m.respawn) { G.me.dead = false; UI.closeDialog(); } return; }
-  if (m.t === 'dead') { sfx('death'); G.me.dead = true; UI.dialog('You died', `Slain by ${m.by}. Lost ${m.lost} gold. Respawning at camp…`, null, null); return; }
+  if (m.t === 'dead') { sfx('death'); setTimeout(() => UI.tutorial('death'), 4500); G.me.dead = true; UI.dialog('You died', `Slain by ${m.by}. Lost ${m.lost} gold. Respawning at camp…`, null, null); return; }
   if (m.t === 'backup') { if (G.mode === 'online') store.set('shard.bk.' + m.key, { data: m.data, sig: m.sig }); return; }
   if (m.t === 's') return onSnap(m);
 }
@@ -120,13 +120,26 @@ function onSnap(m) {
   }
   if (m.pt) { G.party = m.pt.map(([id, name, cls, lvl, hp, x, y, dead]) => ({ id, name, cls, lvl, hp, x, y, dead })); G.tpCd = m.tp || 0; UI.renderParty(); }
   if (m.who) { G.who = m.who.map(([id, name, lvl, cls, b, party]) => ({ id, name, lvl, cls, zone: ZONE[b] || '', party })); UI.renderPlayers(); }
-  if (m.inv) { const had = !!G.inv; G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; Object.assign(G.hero, { attr: m.inv.attr, wps: m.inv.wps, bounties: m.inv.bounties, para: m.inv.para, riftMax: m.inv.riftMax, pets: m.inv.pets, pet: m.inv.pet, ach: m.inv.ach, title: m.inv.title }); UI.renderInventory(); UI.renderPanels(); if (had) UI.invChanged(); }
+  if (m.inv) { const had = !!G.inv; G.inv = m.inv.inv; G.stash = m.inv.stash; G.eq = m.inv.eq; G.st = m.inv.st; Object.assign(G.hero, { attr: m.inv.attr, wps: m.inv.wps, bounties: m.inv.bounties, para: m.inv.para, riftMax: m.inv.riftMax, pets: m.inv.pets, pet: m.inv.pet, ach: m.inv.ach, title: m.inv.title, quests: m.inv.quests, unlocks: m.inv.unlocks || [] }); UI.renderInventory(); UI.renderPanels(); if (had) UI.invChanged(); }
   if (m.bf) G.buffs = m.bf;
   if (m.sh) G.shrineReady = m.sh;
   if ('evt' in m) G.event = m.evt ? { x: m.evt[0], y: m.evt[1], state: m.evt[2], wave: m.evt[3], waves: m.evt[4], left: m.evt[5], zone: m.evt[6], t: m.evt[7] } : null;
   if (m.lb) { G.lb = m.lb; UI.renderPlayers(); }
   if ('rift' in m) G.rift = m.rift ? { tier: m.rift[0], progress: m.rift[1], state: m.rift[2], left: m.rift[3], doneT: m.rift[4], members: m.rift[5] } : null;
   for (const e of m.ev) onEvent(e);
+  tutorialTriggers();
+}
+let tutT = 0;
+function tutorialTriggers() {
+  if (++tutT % 10 || !G.me || !G.meArr) return;
+  if (G.ground.some((it) => it.slot !== 'potion')) UI.tutorial('loot');
+  for (const e of G.enemies.values()) { if (e.elite) UI.tutorial('champion'); if (MONSTERS[e.type].tgob) UI.tutorial('goblin'); if (MONSTERS[e.type].boss && !G.rift) UI.tutorial('boss'); }
+  if (G.players.size) UI.tutorial('party');
+  if (G.meArr[0] < G.meArr[1] * 0.4 && G.meArr[0] > 0) UI.tutorial('lowhp');
+  if (G.rift) UI.tutorial('rift');
+  if (G.event) UI.tutorial('meteor');
+  if (SHRINES.some((sh) => Math.hypot(sh.x - G.me.x, sh.y - G.me.y) < 6)) UI.tutorial('shrine');
+  if (WAYPOINTS.some((w) => w.id !== 'camp' && Math.hypot(w.x - G.me.x, w.y - G.me.y) < 5)) UI.tutorial('waypoint');
 }
 
 const LEGCODE = [null, 'multishot', 'pierce'];
@@ -139,7 +152,7 @@ function onEvent(e) {
     case 'dmgp': { const [, pid, d] = e; const p = pid === G.id ? G.me : G.players.get(pid); if (p) num(p.x, p.y - 0.9, `-${d}`, '#ff5a5a', 1.1); if (pid === G.id) { hurtFlash = 0.25; shake = 0.15; sfx('hurt'); } break; }
     case 'die': { const en = G.enemies.get(e[1]); if (en) { const m = MONSTERS[en.type]; burst(en.x, en.y, m.sh ? m.sh.col : '#ffd23f', m.boss ? 40 : 12); if (m.boss) { sfx('bossdown'); shake = 0.5; } else sfx('kill'); G.enemies.delete(e[1]); } break; }
     case 'gold': num(e[1], e[2] - 1.1, `+${e[3]}g`, '#ffd23f', 0.9); sfx('coin'); break;
-    case 'lv': { const p = e[1] === G.id ? G.me : G.players.get(e[1]); if (p) { ring(p.x, p.y, '#ffd23f', 2.5); num(p.x, p.y - 1.4, 'LEVEL UP!', '#ffd23f', 1.4); } if (e[1] === G.id) sfx('levelup'); break; }
+    case 'lv': { const p = e[1] === G.id ? G.me : G.players.get(e[1]); if (p) { ring(p.x, p.y, '#ffd23f', 2.5); num(p.x, p.y - 1.4, 'LEVEL UP!', '#ffd23f', 1.4); } if (e[1] === G.id) { sfx('levelup'); UI.tutorial('levelup'); } break; }
     case 'fx': {
       const [, k, x, y] = e, col = { blink: '#c58cff', hp: '#ff7a85', mp: '#8ac0ff', forge: '#ffb05a', summon: '#ff4a5a' }[k] || '#fff';
       ring(x, y, col, k === 'forge' ? 1.5 : k === 'summon' ? 2.5 : 1.2);
@@ -161,6 +174,10 @@ function onEvent(e) {
     case 'wpfound': sfx('waypoint'); break;
     case 'riftin': sfx('waypoint'); shake = 0.3; break;
     case 'ach': sfx('levelup'); break;
+    case 'qaccept': sfx('pickup'); UI.tutorial('quest'); break;
+    case 'qready': sfx('bounty'); break;
+    case 'qdone': sfx('levelup'); break;
+    case 'unlock': sfx('shrine'); UI.tutorial('unlock_' + e[1]); break;
     case 'roar': sfx('roar'); shake = 0.6; break;
     case 'pinv': sfx('bell'); UI.partyInvite(e[1], e[2]); break;
     case 'msg': UI.toast(e[1], e[2]); if (/^Picked up|^\+ /.test(e[1])) sfx('pickup'); if (/^Salvaged/.test(e[1])) sfx('salvage'); break;
@@ -210,6 +227,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') skill(3);
   if (e.code === 'KeyC') UI.toggle('w-char');
   if (e.code === 'KeyB') UI.toggle('w-bounty');
+  if (e.code === 'KeyL') UI.toggle('w-qlog');
   if (e.code === 'Digit1') G.send({ t: 'pot', k: 'hp' });
   if (e.code === 'Digit2') G.send({ t: 'pot', k: 'mp' });
 
@@ -283,7 +301,7 @@ function useKey() {
     else G.walkTo = { id: it.id, x: it.x, y: it.y };
     return;
   }
-  if (nearWaypoint()) return UI.toggle('w-wp');
+  if (nearWaypoint()) return UI.isOpen('waypoints') ? UI.toggle('w-wp') : UI.lockedNotice('waypoints');
   interact();
 }
 export function nearWaypoint() { return WAYPOINTS.find((w) => Math.hypot(w.x - G.me.x, w.y - G.me.y) < 2.6) || null; }
@@ -395,6 +413,8 @@ function render(now) {
     const hov = Math.hypot(wm.x - n.x, wm.y - (n.y - 0.4)) < 0.8;
     if (hov) G.hoverNpc = k;
     label(n.name, ox + n.x * TS, dy - SC * 1.5, hov ? '#ffd23f' : '#dfe7ff');
+    const mark = UI.npcMark(k);
+    if (mark) label(mark, ox + n.x * TS, dy - SC * (G.me && Math.hypot(G.me.x - n.x, G.me.y - n.y) < NPC_RANGE ? 9 : 5) + Math.sin(now / 200) * SC, mark === '?' ? '#7fe06a' : '#ffd23f', SC * 6);
     if (G.me && Math.hypot(G.me.x - n.x, G.me.y - n.y) < NPC_RANGE) label('[E]', ox + n.x * TS, dy - SC * 5, '#ffd23f');
   }
 

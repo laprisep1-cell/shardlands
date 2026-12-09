@@ -4,9 +4,9 @@ import {
   TICK, MAX_LVL, POT_PRICE, SKILL2_LVL, SKILL3_LVL, need, CLASSES, primaryShots, MONSTERS, SPAWNS, PACKS, monsterScale,
   heroStats, armorReduce, EQ_SLOTS, slotsFor, isStack, STACKS, FORGE, SALVAGE, INV_W, INV_H, STASH_W, STASH_H,
   ATTRS, pointsLeft, respecCost, ELITE_AFFIXES, SHRINE_TYPES, BUFF_TIME, RARITY_COL, SELL_MULT, combineCost, unsocketCost,
-  GAMBLE_SLOTS, gamblePrice, PARA_XP, RIFT_TIME, riftLevel, riftHpMul, riftCost, PETS, MAX_SOCKETS, punchCost, ACHIEVEMENTS,
+  GAMBLE_SLOTS, gamblePrice, QUESTS, QUEST_BY_ID, UNLOCKS, isUnlocked, unlockList, PARA_XP, RIFT_TIME, riftLevel, riftHpMul, riftCost, PETS, MAX_SOCKETS, punchCost, ACHIEVEMENTS,
 } from '../shared/content.js';
-import { rollDrops, starterWeapon, makeItem, makeStack, sellPrice, rollCache, rollSetItem, rollGem, rollRarity } from './loot.js';
+import { rollDrops, starterWeapon, makeItem, makeStack, sellPrice, rollCache, rollSetItem, rollGem, rollRarity, rollSlot } from './loot.js';
 import { addItem, findItem, removeItem, blockers, inBounds, fits, findSpot, countKind, takeKind, sortContainer } from './inventory.js';
 
 const DT = 1 / TICK;
@@ -69,6 +69,7 @@ export class Game {
     } else {
       if (cls < 0 || cls > 2) return this.err(ws, 'Pick a class.');
       h = {
+        quests: { active: {}, done: [] },
         name, key, tokenHash: this.store.hash(token), cls, lvl: 1, xp: 0, gold: 25, kills: 0, deaths: 0, created: Date.now(),
         eq: { weapon: starterWeapon(cls) },
         inv: { w: INV_W, h: INV_H, items: [] },
@@ -85,6 +86,7 @@ export class Game {
     h.bounties ||= [];
     h.stats ||= {}; h.stats.bosses ||= {}; for (const k of ['goblins', 'events', 'gambles', 'socketed']) h.stats[k] ||= 0;
     h.ach ||= []; h.para ||= 0; h.pets ||= []; h.riftMax ||= 0;
+    if (!h.quests) { h.quests = { active: {}, done: [] }; h.legacy = true; } // made before quests existed: keep every feature
     while (h.bounties.length < 3) h.bounties.push(this.genBounty(h));
     const p = {
       id: this.id(), ws, h, x: SPAWN.x + (rnd() - 0.5) * 2, y: SPAWN.y + 2, ang: 0, hp: 1, mp: 1, st: null,
@@ -331,6 +333,7 @@ export class Game {
     return true;
   }
   stashGuard(p, loc, to) {
+    if ((loc.where === 'stash' || to === 'stash') && this.locked(p, 'stash')) return false;
     if ((loc.where === 'stash' || to === 'stash') && !this.nearNpc(p, 'stash')) { this.toast(p, 'Walk to the stash chest in camp', '#a89bc4'); return false; }
     return true;
   }
@@ -424,6 +427,7 @@ export class Game {
   // Ctrl-click: send between backpack and stash
   m_transfer(p, m) {
     const loc = this.locate(p, m.id); if (!loc || loc.where === 'eq') return;
+    if (this.locked(p, 'stash')) return;
     if (!this.nearNpc(p, 'stash')) return this.toast(p, 'Walk to the stash chest in camp', '#a89bc4');
     const dest = loc.where === 'inv' ? p.h.stash : p.h.inv;
     const it = loc.it; removeItem(loc.c, it);
@@ -433,19 +437,20 @@ export class Game {
   }
   m_sort(p, m) {
     const c = m.where === 'stash' ? p.h.stash : p.h.inv;
-    if (m.where === 'stash' && !this.nearNpc(p, 'stash')) return;
+    if (m.where === 'stash' && (!this.nearNpc(p, 'stash') || this.locked(p, 'stash'))) return;
     if (!sortContainer(c)) this.toast(p, "Couldn't pack tighter, kept your layout", '#a89bc4');
     p.invDirty = true;
   }
   m_salvage(p, m) {
     const loc = this.locate(p, m.id); if (!loc || loc.where === 'eq' || isStack(loc.it)) return;
-    if (!this.stashGuard(p, loc)) return;
+    if (this.locked(p, 'smith') || !this.stashGuard(p, loc)) return;
     const it = loc.it, [mat, lo, hi] = SALVAGE[it.rarity];
     removeItem(loc.c, it);
     const n = lo + ((rnd() * (hi - lo + 1)) | 0);
     const left = addItem(loc.c, makeStack(mat, n));
     if (left) { this.dropGround(p, makeStack(mat, left), p.x, p.y, p.h.key); }
     this.toast(p, `Salvaged ${it.name}: +${n} ${STACKS[mat].name}`, '#ffd23f');
+    this.questProgress(p, 'salvage');
     p.invDirty = true;
   }
   m_drop(p, m) {
@@ -479,6 +484,7 @@ export class Game {
     this.toast(p, `Bought ${bought} ${STACKS[kind].name}${bought > 1 ? 's' : ''}`, '#ffd23f');
   }
   m_reforge(p, m) {
+    if (this.locked(p, 'smith')) return;
     if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Walk to Borin the Smith', '#a89bc4');
     const loc = this.locate(p, m.id); if (!loc || loc.where === 'stash' || isStack(loc.it)) return;
     const it = loc.it, rec = FORGE[it.rarity], gold = rec.gold(it.ilvl);
@@ -497,6 +503,7 @@ export class Game {
 
   // ---------- attributes ----------
   m_attr(p, m) {
+    if (this.locked(p, 'attr')) return;
     const k = String(m.k), n = Math.max(1, Math.min(50, m.n | 0 || 1));
     if (!ATTRS[k]) return;
     const left = pointsLeft(p.h); if (left <= 0) return;
@@ -504,6 +511,7 @@ export class Game {
     this.refresh(p);
   }
   m_respec(p) {
+    if (this.locked(p, 'smith')) return;
     if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Borin the Smith can reset attributes', '#a89bc4');
     const cost = respecCost(p.h.lvl);
     if (p.h.gold < cost) return this.toast(p, `Needs ${cost} gold`, '#ff7a85');
@@ -514,18 +522,20 @@ export class Game {
   // ---------- gems ----------
   // Drag a gem onto a socketed item in the backpack or on the doll
   m_socket(p, m) {
+    if (this.locked(p, 'smith')) return;
     const gl = this.locate(p, m.gem), il = this.locate(p, m.item);
     if (!gl || !il || gl.where !== 'inv' || il.where === 'stash' || gl.it.slot !== 'gem') return;
     const it = il.it; it.gems ||= [];
     if (isStack(it)) return;
     if (!it.sockets || it.gems.length >= it.sockets) return this.toast(p, 'No free socket on that item', '#ff7a85');
-    it.gems.push(gl.it.kind); p.h.stats.socketed++;
+    it.gems.push(gl.it.kind); p.h.stats.socketed++; this.questProgress(p, 'socket');
     gl.it.n--; if (gl.it.n <= 0) removeItem(p.h.inv, gl.it);
     this.toast(p, `Socketed ${STACKS[gl.it.kind].name} into ${it.name}`, '#ffd23f');
     this.evNear(p.x, p.y, VIEW, ['fx', 'gem', r2(p.x), r2(p.y), 1]);
     this.refresh(p);
   }
   m_unsocket(p, m) {
+    if (this.locked(p, 'smith')) return;
     if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Walk to Borin the Smith', '#a89bc4');
     const loc = this.locate(p, m.id); if (!loc || loc.where === 'stash' || !loc.it.gems || !loc.it.gems.length) return;
     const cost = unsocketCost * loc.it.gems.length;
@@ -538,6 +548,7 @@ export class Game {
     this.toast(p, `Gems removed from ${loc.it.name}`, '#ffd23f'); this.refresh(p);
   }
   m_combine(p, m) {
+    if (this.locked(p, 'smith')) return;
     if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Walk to Borin the Smith', '#a89bc4');
     const kind = String(m.kind), S = STACKS[kind];
     if (!S || S.slot !== 'gem' || S.tier >= 3) return;
@@ -554,13 +565,14 @@ export class Game {
 
   // ---------- gambling: mystery items from Pella ----------
   m_gamble(p, m) {
+    if (this.locked(p, 'gamble')) return;
     if (!this.nearNpc(p, 'merchant')) return this.toast(p, 'Walk to Pella the Merchant', '#a89bc4');
     const slot = GAMBLE_SLOTS.includes(m.slot) ? m.slot : null; if (!slot) return;
     const price = gamblePrice(slot, p.h.lvl);
     if (p.h.gold < price) return this.toast(p, 'Not enough gold', '#ff7a85');
     const it = rnd() < 0.02 ? rollSetItem(p.h.lvl, p.h.cls) : makeItem(slot, p.h.lvl, p.h.cls, rollRarity(1.5 + p.st.mf / 100));
     if (addItem(p.h.inv, it) !== 0) return this.toast(p, 'Backpack is full', '#ff7a85');
-    p.h.gold -= price; p.h.stats.gambles++;
+    p.h.gold -= price; p.h.stats.gambles++; this.questProgress(p, 'gamble');
     this.toast(p, `Mystery ${slot}: ${it.name}!`, RARITY_COL[it.rarity]);
     if (it.rarity >= 3) this.evNear(p.x, p.y, VIEW, ['fx', 'jackpot', r2(p.x), r2(p.y), 1]);
     p.invDirty = true;
@@ -568,6 +580,7 @@ export class Game {
 
   // ---------- waypoints ----------
   m_wp(p, m) {
+    if (this.locked(p, 'waypoints')) return;
     const to = WAYPOINTS.find((w) => w.id === m.id);
     if (!to || p.dead || !p.h.wps.includes(to.id)) return;
     const at = WAYPOINTS.find((w) => Math.hypot(w.x - p.x, w.y - p.y) < 3) || (inCamp(p.x, p.y) ? WAYPOINTS[0] : null);
@@ -614,6 +627,7 @@ export class Game {
     p.h.bounties.push(this.genBounty(p.h));
   }
   m_reroll(p, m) {
+    if (this.locked(p, 'bounties')) return;
     const i = p.h.bounties.findIndex((b) => b.id === (m.id | 0)); if (i < 0) return;
     if (p.h.gold < 50) return this.toast(p, 'Rerolling costs 50 gold', '#ff7a85');
     p.h.gold -= 50; p.h.bounties[i] = this.genBounty(p.h); p.invDirty = true;
@@ -676,7 +690,8 @@ export class Game {
       for (const it of rollCache(ev.lvl, p.h.cls, 3, 2)) this.dropGround(p, it, ev.x + (rnd() - 0.5) * 3, ev.y + (rnd() - 0.5) * 3, p.h.key);
       this.toast(p, 'Shard Meteor cleansed! A cache of loot spills out.', '#ffd23f');
       p.ev.push(['bounty']);
-      this.bountyProgress(p, 'event');
+      if (isUnlocked(p.h, 'bounties')) this.bountyProgress(p, 'event');
+      this.questProgress(p, 'event');
       p.h.stats.events++;
     }
     this.evNear(ev.x, ev.y, 40, ['fx', 'jackpot', r2(ev.x), r2(ev.y), 1]);
@@ -693,13 +708,14 @@ export class Game {
       const T = SHRINE_TYPES[sh.type];
       const who = new Set([p]);
       if (p.party) for (const id of p.party.members) { const o = this.players.get(id); if (o && dist(o, p) < 20) who.add(o); }
-      for (const o of who) { o.buffs[sh.type] = BUFF_TIME; this.refresh(o); this.toast(o, `${T.name}: ${T.desc} for ${BUFF_TIME}s`, T.col); o.ev.push(['shrine', sh.type]); }
+      for (const o of who) { if (o === p) this.questProgress(o, 'shrine'); o.buffs[sh.type] = BUFF_TIME; this.refresh(o); this.toast(o, `${T.name}: ${T.desc} for ${BUFF_TIME}s`, T.col); o.ev.push(['shrine', sh.type]); }
       this.evNear(sh.x, sh.y, VIEW, ['fx', 'shrine', r2(sh.x), r2(sh.y), 1]);
     }
   }
 
   // ---------- Shard Rifts ----------
   m_rift(p, m) {
+    if (this.locked(p, 'rift')) return;
     if (!this.nearNpc(p, 'rift')) return this.toast(p, 'Walk to the Rift Obelisk in camp', '#a89bc4');
     if (p.rift) return;
     const tier = Math.max(1, Math.min(p.h.riftMax + 1, m.tier | 0 || 1)), cost = riftCost(tier);
@@ -751,6 +767,7 @@ export class Game {
       const p = this.players.get(id); if (!p) continue;
       p.h.gold += 150 * r.tier; this.gainXp(p, Math.round(need(Math.min(29, r.lvl)) * 0.3));
       for (const it of rollCache(r.lvl, p.h.cls, 3 + Math.floor(r.tier / 3), 2 + r.tier * 0.25)) this.dropGround(p, it, r.arena.x + (rnd() - 0.5) * 4, r.arena.y + (rnd() - 0.5) * 4, p.h.key);
+      this.questProgress(p, 'rift');
       const up = inTime && r.tier > p.h.riftMax;
       if (up) p.h.riftMax = r.tier;
       this.toast(p, `Rift tier ${r.tier} cleared in ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}${inTime ? (up ? ` · tier ${r.tier + 1} unlocked!` : '') : ' · too slow to unlock the next tier'}`, '#ffd23f');
@@ -784,6 +801,7 @@ export class Game {
 
   // ---------- pets ----------
   m_buypet(p, m) {
+    if (this.locked(p, 'pets')) return;
     const P = PETS[m.k]; if (!P) return;
     if (p.h.pets.includes(m.k)) { p.h.pet = m.k; p.invDirty = true; return; }
     if (!this.nearNpc(p, 'merchant')) return this.toast(p, 'Walk to Pella the Merchant', '#a89bc4');
@@ -800,6 +818,7 @@ export class Game {
 
   // ---------- socket punching at the smith ----------
   m_punch(p, m) {
+    if (this.locked(p, 'smith')) return;
     if (!this.nearNpc(p, 'smith')) return this.toast(p, 'Walk to Borin the Smith', '#a89bc4');
     const loc = this.locate(p, m.id); if (!loc || loc.where === 'stash' || isStack(loc.it)) return;
     const it = loc.it, max = MAX_SOCKETS[it.slot] || 0, n = it.sockets || 0;
@@ -828,6 +847,55 @@ export class Game {
   m_title(p, m) {
     const a = ACHIEVEMENTS.find((x) => x.id === m.id);
     p.h.title = a && p.h.ach.includes(a.id) ? a.title : null; p.invDirty = true;
+  }
+
+  // ---------- feature unlocks ----------
+  locked(p, feat) {
+    if (isUnlocked(p.h, feat)) return false;
+    const q = QUEST_BY_ID[UNLOCKS[feat].quest];
+    this.toast(p, `Locked: complete "${q.title}" from Elder Maren`, '#a89bc4');
+    return true;
+  }
+
+  // ---------- quests ----------
+  questAvailable(h, q) { return !h.quests.done.includes(q.id) && !(q.id in h.quests.active) && (!q.req || h.quests.done.includes(q.req)); }
+  m_qaccept(p, m) {
+    const q = QUEST_BY_ID[m.id]; if (!q || !this.questAvailable(p.h, q)) return;
+    if (!this.nearNpc(p, q.giver)) return this.toast(p, `Talk to ${NPCS[q.giver].name}`, '#a89bc4');
+    p.h.quests.active[q.id] = 0;
+    // reach objectives you already met count right away
+    if (q.obj.kind === 'reach' && p.h.wps.includes(q.obj.target)) p.h.quests.active[q.id] = 1;
+    if (q.obj.kind === 'rift' && p.h.riftMax >= 1) p.h.quests.active[q.id] = 1;
+    this.toast(p, `Quest accepted: ${q.title}`, '#ffd23f'); p.ev.push(['qaccept']); p.invDirty = true;
+  }
+  m_qabandon(p, m) { if (m.id in p.h.quests.active) { delete p.h.quests.active[m.id]; p.invDirty = true; } }
+  m_qturnin(p, m) {
+    const q = QUEST_BY_ID[m.id]; if (!q || !(q.id in p.h.quests.active) || p.h.quests.active[q.id] < q.obj.n) return;
+    if (!this.nearNpc(p, q.giver)) return this.toast(p, `Return to ${NPCS[q.giver].name}`, '#a89bc4');
+    delete p.h.quests.active[q.id]; p.h.quests.done.push(q.id);
+    const R = q.reward, lvl = p.h.lvl;
+    p.h.gold += R.gold;
+    this.gainXp(p, Math.round((lvl >= MAX_LVL ? PARA_XP * 0.2 : need(lvl)) * R.xp));
+    let it = null;
+    if (R.item === 'magic' || R.item === 'rare' || R.item === 'legendary') it = makeItem(rollSlot(), Math.max(lvl, q.lvl), p.h.cls, { magic: 1, rare: 2, legendary: 3 }[R.item]);
+    if (R.item === 'set') it = rollSetItem(Math.max(lvl, q.lvl), p.h.cls);
+    if (R.item === 'gem') it = rollGem(Math.max(lvl, q.lvl + 4));
+    if (it && addItem(p.h.inv, it) !== 0) this.dropGround(p, it, p.x, p.y + 0.6, p.h.key);
+    this.toast(p, `Quest complete: ${q.title}! +${R.gold} gold${it ? `, ${it.name}` : ''}`, '#ffd23f');
+    p.ev.push(['qdone', q.id]);
+    for (const f in UNLOCKS) if (UNLOCKS[f].quest === q.id && !p.h.legacy) { this.toast(p, `Unlocked: ${UNLOCKS[f].name}!`, '#7fe06a'); p.ev.push(['unlock', f]); }
+    this.refresh(p);
+  }
+  questProgress(p, kind, target) {
+    for (const id in p.h.quests.active) {
+      const q = QUEST_BY_ID[id]; if (!q) continue;
+      const o = q.obj, have = p.h.quests.active[id];
+      if (o.kind !== kind || (o.target && o.target !== target) || have >= o.n) continue;
+      if (kind === 'collect' && rnd() > o.chance) continue;
+      p.h.quests.active[id] = have + 1; p.invDirty = true;
+      if (kind === 'collect') this.toast(p, `+ ${o.item} (${have + 1}/${o.n})`, '#ffe08a');
+      if (have + 1 >= o.n) { this.toast(p, `Quest ready: ${q.title}. Return to ${NPCS[q.giver].name}.`, '#ffd23f'); p.ev.push(['qready']); }
+    }
   }
 
   // ---------- leaderboard ----------
@@ -898,9 +966,10 @@ export class Game {
       if (rnd() < 0.05) drops.push(makeStack('mp', 1));
       for (const it of drops) this.dropGround(p, it, e.x + (rnd() - 0.5) * 1.6, e.y + (rnd() - 0.5) * 1.6, p.h.key);
       p.invDirty = true;
-      this.bountyProgress(p, 'kill', e.type);
-      if (e.elite) this.bountyProgress(p, 'elite');
-      if (e.def.boss) { this.bountyProgress(p, 'boss', e.type); p.h.stats.bosses[e.type] = (p.h.stats.bosses[e.type] || 0) + 1; }
+      if (isUnlocked(p.h, 'bounties')) this.bountyProgress(p, 'kill', e.type);
+      this.questProgress(p, 'kill', e.type); this.questProgress(p, 'collect', e.type);
+      if (e.elite && isUnlocked(p.h, 'bounties')) this.bountyProgress(p, 'elite');
+      if (e.def.boss) { if (isUnlocked(p.h, 'bounties')) this.bountyProgress(p, 'boss', e.type); this.questProgress(p, 'boss', e.type); p.h.stats.bosses[e.type] = (p.h.stats.bosses[e.type] || 0) + 1; }
       if (e.def.tgob) p.h.stats.goblins++;
     }
     if (e.def.boss && !e.rift) { this.lairCd[e.type] = e.type === 'boss' ? 90 : 120; this.broadcastMsg(`${e.def.name} has fallen!`, '#ffd23f'); }
@@ -1152,7 +1221,7 @@ export class Game {
       }
       // discover waypoints by walking past them
       for (const w of WAYPOINTS) if (!p.h.wps.includes(w.id) && Math.hypot(w.x - p.x, w.y - p.y) < 3) {
-        p.h.wps.push(w.id); p.invDirty = true;
+        p.h.wps.push(w.id); p.invDirty = true; this.questProgress(p, 'reach', w.id);
         this.toast(p, `Waypoint discovered: ${w.name}`, '#7fe0ff'); p.ev.push(['wpfound']);
       }
     }
@@ -1232,7 +1301,7 @@ export class Game {
       if (this.tickN % (TICK * 2) === 0) msg.who = [...this.players.values()].map((o) => [o.id, o.h.name, o.h.lvl, o.h.cls, biomeAt(o.x, o.y), o.party && o.party === p.party ? 1 : 0]);
       if (p.invDirty) {
         p.invDirty = false;
-        msg.inv = { inv: p.h.inv, stash: p.h.stash, eq: p.h.eq, st: p.st, attr: p.h.attr, wps: p.h.wps, bounties: p.h.bounties, para: p.h.para, riftMax: p.h.riftMax, pets: p.h.pets, pet: p.h.pet || null, ach: p.h.ach, title: p.h.title || null };
+        msg.inv = { inv: p.h.inv, stash: p.h.stash, eq: p.h.eq, st: p.st, attr: p.h.attr, wps: p.h.wps, bounties: p.h.bounties, para: p.h.para, riftMax: p.h.riftMax, pets: p.h.pets, pet: p.h.pet || null, ach: p.h.ach, title: p.h.title || null, quests: p.h.quests, unlocks: unlockList(p.h) };
       }
       this.send(p, msg);
       p.ev = [];

@@ -390,3 +390,65 @@ export function heroStats(h, buffs = {}) {
 
 // Damage reduction from armor (Diablo-style diminishing returns)
 export const armorReduce = (def, lvl) => def / (def + 40 + lvl * 6);
+
+// ---------- quests ----------
+// obj.kind: kill (monster type), collect (quest item dropped by a monster type, chance per kill),
+// boss, reach (zone biome or waypoint id), gamble, salvage, socket, shrine, event, rift.
+// Story quests come from Elder Maren in order; side quests come from Pella and Borin.
+export const QUESTS = [
+  { id: 'q1', giver: 'elder', lvl: 1, title: 'A Shard in the Sand', text: 'Crabs swarm the beach since the Shards fell. Thin them out.', obj: { kind: 'kill', target: 'crab', n: 6 }, reward: { gold: 60, xp: 0.6 } },
+  { id: 'q2', giver: 'elder', lvl: 2, req: 'q1', title: 'Slime Trail', text: 'Bog Slimes carry glowing cores. Bring me five so I can study them.', obj: { kind: 'collect', target: 'slime', item: 'Slime Core', n: 5, chance: 0.5 }, reward: { gold: 80, xp: 0.7, item: 'magic' } },
+  { id: 'q3', giver: 'elder', lvl: 3, req: 'q2', title: 'Into the Lowlands', text: 'Head north to the Lowland Crossing and wake its waypoint stone.', obj: { kind: 'reach', target: 'low', n: 1 }, reward: { gold: 100, xp: 0.6 } },
+  { id: 'q4', giver: 'elder', lvl: 4, req: 'q3', title: 'Goblin Raiders', text: 'Goblins raid our supply carts. Show them we bite back.', obj: { kind: 'kill', target: 'goblin', n: 12 }, reward: { gold: 140, xp: 0.8 } },
+  { id: 'q5', giver: 'elder', lvl: 5, req: 'q4', title: 'Totems of Grukk', text: 'The goblins carry war totems carved for their chief. Take six.', obj: { kind: 'collect', target: 'goblin', item: 'War Totem', n: 6, chance: 0.4 }, reward: { gold: 160, xp: 0.8, item: 'rare' } },
+  { id: 'q6', giver: 'elder', lvl: 7, req: 'q5', title: 'The Warchief', text: 'Grukk the Warchief lairs in the western Lowlands. End him.', obj: { kind: 'boss', target: 'warchief', n: 1 }, reward: { gold: 300, xp: 1.2, item: 'rare' } },
+  { id: 'q7', giver: 'elder', lvl: 8, req: 'q6', title: 'The Whispering Wood', text: 'Find the Midland Grove waypoint deep in the forest.', obj: { kind: 'reach', target: 'mid', n: 1 }, reward: { gold: 200, xp: 0.6 } },
+  { id: 'q8', giver: 'elder', lvl: 9, req: 'q7', title: 'Bones in the Dark', text: 'Bone Mages chant among the trees. Silence ten of them.', obj: { kind: 'kill', target: 'skel', n: 10 }, reward: { gold: 260, xp: 0.9 } },
+  { id: 'q9', giver: 'elder', lvl: 11, req: 'q8', title: 'Heartwood', text: 'The Old Ents hold heartwood shards. I need five for a ward.', obj: { kind: 'collect', target: 'ent', item: 'Heartwood Shard', n: 5, chance: 0.5 }, reward: { gold: 300, xp: 1, item: 'gem' } },
+  { id: 'q10', giver: 'elder', lvl: 14, req: 'q9', title: 'The Elder Treant', text: 'The Elder Treant has gone mad with shard-light. Fell it.', obj: { kind: 'boss', target: 'treant', n: 1 }, reward: { gold: 500, xp: 1.3, item: 'legendary' } },
+  { id: 'q11', giver: 'elder', lvl: 15, req: 'q10', title: 'The Spire', text: 'Climb into the Godlands and reach the Spire waypoint.', obj: { kind: 'reach', target: 'god', n: 1 }, reward: { gold: 350, xp: 0.6 } },
+  { id: 'q12', giver: 'elder', lvl: 17, req: 'q11', title: 'Eyes in the Dark', text: 'Watchers spy for the Hollow King. Blind twelve of them.', obj: { kind: 'kill', target: 'eye', n: 12 }, reward: { gold: 450, xp: 1 } },
+  { id: 'q13', giver: 'elder', lvl: 19, req: 'q12', title: 'Soul Ashes', text: 'Wraiths leave soul ashes behind. Six will light the way.', obj: { kind: 'collect', target: 'wraith', item: 'Soul Ash', n: 6, chance: 0.45 }, reward: { gold: 500, xp: 1, item: 'set' } },
+  { id: 'q14', giver: 'elder', lvl: 23, req: 'q13', title: 'The Lich of Ash', text: 'The Lich guards the road to the throne. Break it.', obj: { kind: 'boss', target: 'lich', n: 1 }, reward: { gold: 800, xp: 1.4, item: 'legendary' } },
+  { id: 'q15', giver: 'elder', lvl: 26, req: 'q14', title: 'The Hollow King', text: 'It is time. Walk to the throne and end the Hollow King.', obj: { kind: 'boss', target: 'boss', n: 1 }, reward: { gold: 1500, xp: 2, item: 'legendary' } },
+  { id: 'q16', giver: 'elder', lvl: 26, req: 'q15', title: 'Beyond the Veil', text: 'The Shards still bleed. Step through the Rift Obelisk and clear a rift.', obj: { kind: 'rift', n: 1 }, reward: { gold: 1000, xp: 1.5, item: 'set' } },
+  // side quests
+  { id: 's1', giver: 'elder', lvl: 3, req: 'q2', title: 'Pray at the Shrines', text: 'Touch three shrines and feel their blessing.', obj: { kind: 'shrine', n: 3 }, reward: { gold: 150, xp: 0.6, item: 'gem' } },
+  { id: 's2', giver: 'elder', lvl: 6, req: 'q4', title: 'Meteor Watch', text: 'When a Shard Meteor falls, defend it until it is cleansed.', obj: { kind: 'event', n: 1 }, reward: { gold: 250, xp: 1, item: 'rare' } },
+  { id: 's3', giver: 'merchant', lvl: 4, req: 'q3', title: 'Supply Run', text: 'Dire Wolf pelts sell well. Bring me eight and I will make it worth your while.', obj: { kind: 'collect', target: 'wolf', item: 'Wolf Pelt', n: 8, chance: 0.5 }, reward: { gold: 350, xp: 0.6 } },
+  { id: 's4', giver: 'merchant', lvl: 5, req: 'q5', title: 'Feeling Lucky', text: 'Try your luck! Buy three mystery items from me.', obj: { kind: 'gamble', n: 3 }, reward: { gold: 200, xp: 0.3, item: 'rare' } },
+  { id: 's5', giver: 'smith', lvl: 3, req: 'q2', title: 'Raw Materials', text: 'Salvage five pieces of gear and I will show you what scrap can do.', obj: { kind: 'salvage', n: 5 }, reward: { gold: 150, xp: 0.5, item: 'magic' } },
+  { id: 's6', giver: 'smith', lvl: 8, req: 's5', title: 'Gem Cutter', text: 'Socket two gems into your gear. A blade without gems is half a blade.', obj: { kind: 'socket', n: 2 }, reward: { gold: 300, xp: 0.6, item: 'gem' } },
+  { id: 's7', giver: 'smith', lvl: 18, req: 's6', title: 'Rune Golems', text: 'Rune Golems are made of the finest stone. Smash six and I will forge you something special.', obj: { kind: 'kill', target: 'golem', n: 6 }, reward: { gold: 600, xp: 1, item: 'set' } },
+];
+export const QUEST_BY_ID = Object.fromEntries(QUESTS.map((q) => [q.id, q]));
+export const questObjText = (q) => {
+  const o = q.obj;
+  switch (o.kind) {
+    case 'kill': return `Slay ${o.n} ${MONSTERS[o.target].name}${o.n > 1 ? 's' : ''}`;
+    case 'collect': return `Collect ${o.n} ${o.item}${o.n > 1 ? 's' : ''} from ${MONSTERS[o.target].name}s`;
+    case 'boss': return `Defeat ${MONSTERS[o.target].name}`;
+    case 'reach': return `Reach the waypoint`;
+    case 'gamble': return `Buy ${o.n} mystery items`;
+    case 'salvage': return `Salvage ${o.n} items`;
+    case 'socket': return `Socket ${o.n} gems`;
+    case 'shrine': return `Touch ${o.n} shrines`;
+    case 'event': return 'Clear a Shard Meteor';
+    case 'rift': return 'Clear a Shard Rift';
+  }
+  return '';
+};
+
+// Features unlock as you complete story quests (heroes made before quests keep everything)
+export const UNLOCKS = {
+  stash: { quest: 'q1', name: 'Stash' },
+  attr: { quest: 'q1', name: 'Attribute points' },
+  smith: { quest: 'q2', name: 'Blacksmith (salvage, reforge, gems, sockets)' },
+  waypoints: { quest: 'q3', name: 'Waypoint travel' },
+  bounties: { quest: 'q4', name: 'Bounties' },
+  gamble: { quest: 'q5', name: 'Mystery items' },
+  pets: { quest: 'q6', name: 'Pets' },
+  rift: { quest: 'q10', name: 'Shard Rifts' },
+};
+export const isUnlocked = (h, feat) => !!(h.legacy || !UNLOCKS[feat] || (h.quests && h.quests.done.includes(UNLOCKS[feat].quest)));
+export const unlockList = (h) => Object.keys(UNLOCKS).filter((f) => isUnlocked(h, f));

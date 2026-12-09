@@ -34,6 +34,7 @@ const ART = {
   rift: ['...II...', '..IppI..', '..IppI..', '..IpPI..', '.IpPPpI.', '.IPPPPI.', 'MMMMMMMM', '.MMMMMM.'],
   cat: ['H.....H.', 'HH...HH.', 'HHHHHH..', 'HYHHYH..', '.HHHHH..', '..HHHHH.', '..H.H.HH'],
   owl: ['.L....L.', '.LLLLLL.', 'LWYLLWYL', 'LLLOOLLL', '.LLDDLL.', '.LDDDDL.', '..Y..Y..'],
+  elder: ['..WWWW..', '.WWWWWW.', '..SESE..', '..SWWS..', '.PPPPPP.', 'PPPPPPPP', '.PPYPPP.', '..B..B..'],
   merchant: ['..YYYY..', '.YYYYYY.', '..SESE..', '..SSSS..', '.LLLLLL.', 'LLGGGGLL', '.LLLLLL.', '..B..B..'],
   smith: ['..DDDD..', '.DDDDDD.', '.DSESED.', '..SSSS..', '.KSSSSK.', '.KKKKKK.', '.KKKKKK.', '..B..B..'],
   stash: ['........', '.DDDDDD.', 'DYDDDDYD', 'DDDDDDDD', 'YYYKYYYY', 'DDDDDDDD', 'DYDDDDYD', '.DDDDDD.'],
@@ -304,6 +305,7 @@ export function hudIcon(kind) {
   if (kind === 'char') { P.disk(6, 3, 2, '#f2c79b'); P.rect(3, 6, 7, 5, '#c58cff'); P.px(6, 8, '#ffd23f'); }
   if (kind === 'scroll') { P.rect(2, 2, 8, 8, '#efe6cf'); P.rect(2, 2, 8, 1, '#b08a4a'); P.rect(2, 9, 8, 1, '#b08a4a'); for (let y = 4; y < 8; y += 2) P.rect(3, y, 6, 1, '#8a6a3a'); }
   if (kind === 'wp') { P.ring(6, 6, 4, '#b9c2d0', 2); P.disk(6, 6, 2, '#4aa8ff'); }
+  if (kind === 'quest') { P.rect(3, 1, 6, 10, '#efe6cf'); P.rect(3, 1, 6, 1, '#b08a4a'); P.rect(5, 3, 2, 4, '#e0313f'); P.rect(5, 8, 2, 2, '#e0313f'); }
   if (kind === 'lock') { P.ring(6, 4, 2, '#d8e4ef', 1); P.rect(3, 6, 7, 5, '#d8e4ef'); P.px(6, 8, '#1f2a5a'); }
   return outline(c).toDataURL();
 }

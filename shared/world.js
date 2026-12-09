@@ -34,6 +34,7 @@ export const NPCS = {
   smith: { x: SPAWN.x + 3, y: SPAWN.y - 0.5, name: 'Borin the Smith' },
   stash: { x: SPAWN.x, y: SPAWN.y - 3, name: 'Stash' },
   rift: { x: SPAWN.x - 2.5, y: SPAWN.y + 2.8, name: 'Rift Obelisk' },
+  elder: { x: SPAWN.x, y: SPAWN.y + 3.6, name: 'Elder Maren' },
 };
 export const NPC_RANGE = 2.6;
 

@@ -50,6 +50,10 @@ All art is drawn in code: 8-bit sprites for characters and monsters, plus a sepa
 - **Pets.** Pella sells a Shard Cat, Lantern Owl and Pet Slime. Your pet follows you and picks up potions, gems and materials. Each pet reaches further than the last.
 - **Socket punching.** Borin adds sockets to weapons (up to 2), chest armor (3), helms (1) and amulets (1) for Hollow Ember and gold.
 - **Achievements and titles.** There are 16 achievements, including boss kills, rift tiers, goblins, meteors, gambling, jewelcrafting and Paragon. Each one unlocks a title you can wear under your name, plus 250 gold.
+- **Quests.** Elder Maren in camp gives a 16-quest story that runs through every zone, every boss and the rifts. Pella and Borin give side quests. Objectives include slaying monsters, collecting quest items they drop, defeating bosses, finding waypoints, and using shrines, meteors, gambling, salvage and sockets. NPCs show **!** when they have a quest for you and **?** when one is ready to hand in. There's a tracker on the left and a quest log (L).
+- **Features unlock through the story.** You start with combat, inventory, potions, chat and parties. Then quests open up, in order: the stash and attribute points, the blacksmith, waypoint travel, bounties, mystery items, pets and Shard Rifts. Heroes made before quests existed keep every feature.
+- **Tutorials.** One-time tips appear at the right moments: first loot, low health, level-ups, champions, goblins, bosses, shrines, meteors, rifts, death, and each feature unlock. They're queued so they never stack. Turn them off or replay them in Settings.
+- **Draggable windows.** Drag any window by its title bar. Positions are remembered. Double-click a title bar, or use Settings, to reset.
 - **Saved heroes.** Characters are saved on the server and tied to a secret token stored in your browser. Death is softcore: you lose 10% of your gold and respawn at camp.
 
 ## Run it locally
@@ -89,7 +93,7 @@ Heroes are saved to `data/players.json`. On hosts that wipe the disk on every de
 | Skill 1 / Skill 2 | right-click or Space / Q | skill buttons |
 | Potions | 1 / 2 | potion buttons |
 | Skill 3 (level 12) | R | skill button |
-| Inventory, character, bounties, players & party, settings, help | Tab, C, B, P, O, H | buttons |
+| Inventory, character, quests, bounties, players & party, settings, help | Tab, C, L, B, P, O, H | buttons |
 | Pick up loot, talk to NPCs, travel at a waypoint | E, or click them | tap |
 | Chat | Enter | — |
 

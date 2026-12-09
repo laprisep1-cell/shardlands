@@ -8,7 +8,7 @@ const ws={readyState:1,send:(s)=>out.push(JSON.parse(s))};
 const p = g.join(ws,{name:'Tess',token:'x'.repeat(20),cls:2});
 const ok=(c,m)=>{ console.log((c?'OK  ':'FAIL')+' '+m); if(!c) process.exitCode=1; };
 // attributes
-p.h.lvl=12; p.h.gold=99999; g.refresh(p);
+p.h.legacy=true; p.h.lvl=12; p.h.gold=99999; g.refresh(p);
 const hp0=p.st.mhp; g.handle(p,{t:'attr',k:'vit',n:5}); ok(p.st.mhp===hp0+50,'vitality adds life');
 g.handle(p,{t:'attr',k:'might',n:99}); ok(p.h.attr.might===28,'points capped at available ('+p.h.attr.might+')');
 // skill 3 whirlwind
@@ -61,7 +61,7 @@ g.tickN=4; g.snapshot(); const s=out.filter(m=>m.t==='s').pop(); ok(s.me.length>
   const { NPCS: N2, RIFTS } = await import('../shared/world.js');
   const { PARA_XP } = await import('../shared/content.js');
   const q = g.join({ readyState: 1, send() {} }, { name: 'Rook', token: 'r'.repeat(20), cls: 0 });
-  q.h.gold = 99999; q.h.lvl = 30; g.refresh(q);
+  q.h.legacy = true; q.h.gold = 99999; q.h.lvl = 30; g.refresh(q);
   // paragon
   g.gainXp(q, PARA_XP * 2 + 5); ok(q.h.para === 2, 'paragon levels past 30');
   // rift
@@ -87,4 +87,24 @@ g.tickN=4; g.snapshot(); const s=out.filter(m=>m.t==='s').pop(); ok(s.me.length>
   // achievements & titles
   q.h.kills = 600; g.checkAch(q); ok(q.h.ach.includes('slayer') && q.h.ach.includes('max'), 'achievements unlock');
   g.handle(q, { t: 'title', id: 'slayer' }); ok(q.h.title === 'the Slayer', 'title equipped');
+}
+
+// ---------- quests & unlocks ----------
+{
+  const { NPCS: N3 } = await import('../shared/world.js');
+  const z = g.join({ readyState: 1, send() {} }, { name: 'Quinn', token: 'z'.repeat(20), cls: 1 });
+  ok(!z.h.legacy && z.h.quests.done.length === 0, 'new heroes start the questline');
+  z.x = N3.stash.x; z.y = N3.stash.y; const before = z.h.stash.items.length;
+  g.handle(z, { t: 'transfer', id: z.h.inv.items[0].id }); ok(z.h.stash.items.length === before, 'stash locked before first quest');
+  z.x = N3.elder.x; z.y = N3.elder.y; g.handle(z, { t: 'qaccept', id: 'q1' }); ok('q1' in z.h.quests.active, 'accept quest from Elder Maren');
+  z.x = 60; z.y = 180;
+  for (let i = 0; i < 6; i++) { const e = g.spawnEnemy('crab', z.x + 1, z.y, 1, false); e.hp = 1; g.hurtEnemy(e, z, 1); }
+  ok(z.h.quests.active.q1 === 6, 'kill objective tracked');
+  z.x = N3.elder.x; z.y = N3.elder.y; const gold0 = z.h.gold; g.handle(z, { t: 'qturnin', id: 'q1' });
+  ok(z.h.quests.done.includes('q1') && z.h.gold > gold0, 'turn in for rewards');
+  z.x = N3.stash.x; z.y = N3.stash.y; g.handle(z, { t: 'transfer', id: z.h.inv.items[0].id }); ok(z.h.stash.items.length === before + 1, 'stash unlocked by quest');
+  z.x = N3.elder.x; z.y = N3.elder.y; g.handle(z, { t: 'qaccept', id: 'q2' });
+  z.x = 60; z.y = 180; let n = 0; while (z.h.quests.active.q2 < 5 && n++ < 200) { const e = g.spawnEnemy('slime', z.x + 1, z.y, 1, false); e.hp = 1; g.hurtEnemy(e, z, 1); }
+  ok(z.h.quests.active.q2 === 5, 'collect objective drops quest items');
+  g.handle(z, { t: 'qaccept', id: 'q3' }); ok(!('q3' in z.h.quests.active), 'next story quest waits for turn-in');
 }
