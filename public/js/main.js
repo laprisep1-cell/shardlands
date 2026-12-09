@@ -46,7 +46,7 @@ export function lastHero(mode) { const k = store.get('shard.last.' + mode, null)
 // Online: a Shardlands server (same host, config.js, or ?server=). Solo: the engine runs in this tab.
 const qs = new URLSearchParams(location.search);
 const sameHost = /github\.io$/.test(location.hostname) || location.protocol === 'file:' ? '' : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-const ONLINE_URL = qs.get('server') || SERVER_URL || sameHost;
+const ONLINE_URL = qs.get('server') || sameHost || SERVER_URL;
 let pendingJoin = null, onlineWs = null, localWs = null, retry = 3000;
 G.mode = 'solo';
 function connectOnline() {
@@ -58,7 +58,7 @@ function connectOnline() {
   ws.onclose = () => {
     const was = G.online; G.online = false;
     if (G.inGame && G.mode === 'online') UI.dialog('Connection lost', 'The realm went quiet. Reconnect?', 'Reconnect', null).then(() => location.reload());
-    else { UI.setOnline(false, was ? 'Online realm lost, retrying…' : 'Online realm unreachable, solo is ready'); setTimeout(connectOnline, retry); retry = Math.min(30000, retry * 1.6); }
+    else { UI.setOnline(false, was ? 'Online realm lost, retrying…' : 'Waking the online realm (free servers nap, up to a minute)…'); setTimeout(connectOnline, retry); retry = Math.min(30000, retry * 1.6); }
   };
   ws.onmessage = onRaw;
 }
